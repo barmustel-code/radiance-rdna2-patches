@@ -1,0 +1,280 @@
+diff --git a/core/engine_bringup.cpp b/core/engine_bringup.cpp
+index 7736e14..84af7b3 100644
+--- a/core/engine_bringup.cpp
++++ b/core/engine_bringup.cpp
+@@ -2459,7 +2459,9 @@ int Engine::plan() {
+             /* The expert prefetch's stream, ring and buffers, when it can run: experts in a pinned
+              * pool, one rank, not --deterministic, and a spare DMA engine (asked before the free
+              * reading below, so its queue is already counted there). */
+-            if (wf.routed && wf.expert_unit_max > 0 && !cfg_.deterministic && cfg_.tp == 1 &&
++            const char* xp_env = getenv("RADIANCE_EXPERT_PREFETCH");
++            const bool xp_disabled = xp_env && (!std::strcmp(xp_env, "0") || !std::strcmp(xp_env, "off"));
++            if (!xp_disabled && wf.routed && wf.expert_unit_max > 0 && !cfg_.deterministic && cfg_.tp == 1 &&
+                 (cfg_.placement == "auto" || cfg_.placement == "expert_tiered") && rad_xp_supported(r->device)) {
+                 /* Routed layers counted as Ctx::bind_routing does, including a head past the trunk. */
+                 int64_t nl = r->program.meta.n_layers;
+@@ -3766,7 +3768,11 @@ int Engine::start() {
+      * stream beside it starts every ordered dispatch about 11 us later (Qwen3.8-Flash-Next at
+      * --tp 2, one sequence: 724 ordered starts a pass, 20.5 ms a step against 10.1 without it; four
+      * and eight sequences 5 % and 1 % slower with it). */
+-    if (!cfg_.deterministic && cfg_.tp == 1)
++    const char* xp_env_open = getenv("RADIANCE_EXPERT_PREFETCH");
++    const bool xp_disabled_open = xp_env_open && (!std::strcmp(xp_env_open, "0") || !std::strcmp(xp_env_open, "off"));
++    if (xp_disabled_open) {
++        RAD_INFO("expert prefetch off: disabled by RADIANCE_EXPERT_PREFETCH=%s", xp_env_open);
++    } else if (!cfg_.deterministic && cfg_.tp == 1)
+         for (auto& r : ranks_) {
+             RAD_TRY(rad_dev_set(r->device));
+             uint64_t lo[kXpMaxPools], hi[kXpMaxPools], st[kXpMaxPools];
+diff --git a/core/place/heat.cpp b/core/place/heat.cpp
+index 1def681..dcd5687 100644
+--- a/core/place/heat.cpp
++++ b/core/place/heat.cpp
+@@ -3,6 +3,9 @@
+ 
+ #include <algorithm>
+ #include <cmath>
++#include <cstdio>
++#include <cstdlib>
++#include <string>
+ 
+ namespace rad {
+ 
+@@ -17,6 +20,8 @@ constexpr int32_t kBlock = 64;
+ int HeatEngine::init(const Plan& plan, const HeatParams& params) {
+     params_ = params;
+     stats_ = HeatCounters{};
++    heat_fp_ = plan.heat_fp;
++    heat_per_layer_fp_ = plan.heat_per_layer_fp;
+ 
+     const size_t n = plan.units.size();
+     tier_.assign(n, Tier::VRAM);
+@@ -144,6 +149,21 @@ int HeatEngine::init(const Plan& plan, const HeatParams& params) {
+ 
+     const size_t np = unit_at_.size();
+     heat_.assign(np, 0.0f);
++    /* Seed initial heat from persisted cache (RADIANCE_HEAT_CACHE) when a validated cache was
++     * loaded by Planner so hot experts already placed in VRAM are not immediately churned. */
++    if (plan.heat_cache_loaded) {
++        float max_s = 0.0f;
++        for (size_t u = 0; u < n; ++u)
++            if (plan.units[u].expert >= 0 && plan.units[u].profile_share > max_s)
++                max_s = plan.units[u].profile_share;
++        if (max_s > 0.0f) {
++            const float norm = 10.0f / max_s;
++            for (size_t u = 0; u < n; ++u) {
++                if (plan.units[u].expert >= 0 && plan.units[u].profile_share > 0.0f && pos_[u] >= 0)
++                    heat_[(size_t)pos_[u]] = plan.units[u].profile_share * norm;
++            }
++        }
++    }
+     rank_as_.assign(np, 0u);
+     routed_as_.assign(np, 0u);
+     miss_bytes_.assign(np, 0);
+@@ -713,6 +733,35 @@ int HeatEngine::step(std::vector<Swap>* out) {
+ 
+ 
+ std::string HeatEngine::report() const {
++    if (enabled_ && stats_.dispatches > 0) {
++        if (const char* hc = std::getenv("RADIANCE_HEAT_CACHE"); hc && *hc) {
++            const std::string tmp = std::string(hc) + ".tmp";
++            if (FILE* fp = std::fopen(tmp.c_str(), "w")) {
++                int64_t total_experts = 0;
++                for (int32_t l = 0; l < n_layer_; ++l) total_experts += n_ex_[(size_t)l];
++                std::fprintf(fp,
++                             "# radiance-heat-v2 layers=%d experts=%lld fp=%016llx per_layer_fp=%016llx\n",
++                             n_layer_, (long long)total_experts,
++                             (unsigned long long)heat_fp_,
++                             (unsigned long long)heat_per_layer_fp_);
++                int64_t saved = 0;
++                for (int32_t l = 0; l < n_layer_; ++l) {
++                    const int32_t lo = slot_lo_[(size_t)l];
++                    const int32_t ne = n_ex_[(size_t)l];
++                    for (int32_t e = 0; e < ne; ++e) {
++                        const float hv = heat_[(size_t)(lo + e)];
++                        if (hv > 1e-6f) {
++                            std::fprintf(fp, "%d %d %.6g\n", l, e, hv);
++                            ++saved;
++                        }
++                    }
++                }
++                std::fclose(fp);
++                if (std::rename(tmp.c_str(), hc) == 0)
++                    RAD_INFO("heat cache: saved %lld expert(s) to %s", (long long)saved, hc);
++            }
++        }
++    }
+     if (!enabled_)
+         return "heat engine: off (static placement); residency and therefore the summation "
+                "order are fixed for the run\n";
+diff --git a/core/place/heat.h b/core/place/heat.h
+index 5e150e6..55d9b46 100644
+--- a/core/place/heat.h
++++ b/core/place/heat.h
+@@ -298,6 +298,8 @@ private:
+     bool       enabled_ = false;
+     bool       has_ssd_ = false;
+     int32_t    n_layer_ = 0;
++    uint64_t   heat_fp_ = 0;
++    uint64_t   heat_per_layer_fp_ = 0;
+     HeatCounters stats_;
+ 
+     /* Heat by position, not by unit. Each layer owns a run of positions whose front is indexed by
+diff --git a/core/place/planner.cpp b/core/place/planner.cpp
+index 0ab5c8b..6c31b6e 100644
+--- a/core/place/planner.cpp
++++ b/core/place/planner.cpp
+@@ -491,6 +491,137 @@ void Planner::build_units(const Program& prog, Plan* p) {
+             if (it != share.end()) mu.profile_share = it->second;
+         }
+     }
++    /* Persistent real-decode heat cache (RADIANCE_HEAT_CACHE): compute a 64-bit model/quant/
++     * geometry fingerprint and per-layer expert-count fingerprint so caches from a different model,
++     * quantization, or layer layout are rejected cleanly. Experts absent from a partial cache
++     * retain their existing profile_share. */
++    {
++        auto fnv_bytes = [](uint64_t h, const void* data, size_t len) -> uint64_t {
++            const auto* b = static_cast<const uint8_t*>(data);
++            for (size_t i = 0; i < len; ++i) {
++                h ^= (uint64_t)b[i];
++                h *= 1099511628211ULL;
++            }
++            return h;
++        };
++        auto fnv_str = [&](uint64_t h, const char* s) -> uint64_t {
++            const char* pstr = s ? s : "";
++            return fnv_bytes(h, pstr, std::strlen(pstr) + 1);
++        };
++        auto fnv_i64 = [&](uint64_t h, int64_t v) -> uint64_t {
++            return fnv_bytes(h, &v, sizeof(v));
++        };
++        int32_t exp_layers = 0;
++        int64_t exp_experts = 0;
++        for (const MoveUnit& mu : p->units) {
++            if (mu.layer + 1 > exp_layers) exp_layers = mu.layer + 1;
++            if (mu.expert >= 0) ++exp_experts;
++        }
++        std::vector<int32_t> per_layer_exp((size_t)std::max(exp_layers, 0), 0);
++        for (const MoveUnit& mu : p->units) {
++            if (mu.expert >= 0 && mu.layer >= 0 && mu.layer < exp_layers)
++                per_layer_exp[(size_t)mu.layer] =
++                    std::max(per_layer_exp[(size_t)mu.layer], mu.expert + 1);
++        }
++        uint64_t pl_fp = 14695981039346656037ULL;
++        pl_fp = fnv_i64(pl_fp, exp_layers);
++        for (int32_t l = 0; l < exp_layers; ++l) pl_fp = fnv_i64(pl_fp, per_layer_exp[(size_t)l]);
++
++        uint64_t fp = 14695981039346656037ULL;
++        fp = fnv_str(fp, prog.meta.arch_id);
++        fp = fnv_str(fp, prog.meta.name);
++        fp = fnv_str(fp, prog.meta.quant);
++        fp = fnv_i64(fp, prog.meta.n_layers);
++        fp = fnv_i64(fp, prog.meta.n_embd);
++        fp = fnv_i64(fp, prog.meta.n_head);
++        fp = fnv_i64(fp, prog.meta.n_head_kv);
++        fp = fnv_i64(fp, prog.meta.head_dim);
++        fp = fnv_i64(fp, prog.meta.n_ff);
++        fp = fnv_i64(fp, prog.meta.n_vocab);
++        fp = fnv_i64(fp, prog.meta.n_ctx_train);
++        fp = fnv_i64(fp, prog.meta.n_expert);
++        fp = fnv_i64(fp, prog.meta.n_expert_used);
++        fp = fnv_i64(fp, prog.meta.n_expert_shared);
++        fp = fnv_i64(fp, exp_layers);
++        fp = fnv_i64(fp, exp_experts);
++        fp = fnv_i64(fp, (int64_t)pl_fp);
++        for (int i = 0; i < prog.meta.n_kv; ++i) {
++            if (prog.meta.kv_key) fp = fnv_str(fp, prog.meta.kv_key[i]);
++            if (prog.meta.kv_val) fp = fnv_str(fp, prog.meta.kv_val[i]);
++        }
++        for (const MoveUnit& mu : p->units) {
++            if (mu.expert < 0) continue;
++            fp = fnv_i64(fp, mu.layer);
++            fp = fnv_i64(fp, mu.expert);
++            fp = fnv_i64(fp, mu.bytes);
++            for (rad_weight w : mu.weights) {
++                const WeightInfo& wi = prog.weights[w];
++                fp = fnv_str(fp, wi.name.c_str());
++                fp = fnv_i64(fp, (int64_t)wi.stored_dtype);
++                fp = fnv_i64(fp, wi.stored_bytes);
++                fp = fnv_i64(fp, wi.logical_bytes);
++            }
++        }
++        p->heat_fp = fp;
++        p->heat_per_layer_fp = pl_fp;
++        p->heat_cache_loaded = false;
++
++        if (const char* hc = std::getenv("RADIANCE_HEAT_CACHE"); hc && *hc) {
++            if (FILE* f = std::fopen(hc, "r")) {
++                float max_existing = 0.0f;
++                for (const MoveUnit& mu : p->units)
++                    if (mu.expert >= 0 && mu.profile_share > max_existing)
++                        max_existing = mu.profile_share;
++                char hdr[256] = {};
++                int32_t f_layers = -1;
++                long long f_experts = -1;
++                unsigned long long f_fp = 0, f_pl_fp = 0;
++                const bool hdr_ok =
++                    std::fgets(hdr, sizeof(hdr), f) &&
++                    std::sscanf(hdr,
++                                "# radiance-heat-v2 layers=%d experts=%lld fp=%llx per_layer_fp=%llx",
++                                &f_layers, &f_experts, &f_fp, &f_pl_fp) == 4 &&
++                    f_layers == exp_layers && (int64_t)f_experts == exp_experts &&
++                    (uint64_t)f_fp == p->heat_fp && (uint64_t)f_pl_fp == p->heat_per_layer_fp;
++                if (!hdr_ok) {
++                    RAD_WARN("heat cache: ignoring %s (expected '# radiance-heat-v2 layers=%d "
++                             "experts=%lld fp=%016llx per_layer_fp=%016llx')",
++                             hc, exp_layers, (long long)exp_experts,
++                             (unsigned long long)p->heat_fp,
++                             (unsigned long long)p->heat_per_layer_fp);
++                    std::fclose(f);
++                } else {
++                    std::map<std::pair<int32_t, int32_t>, float> cached;
++                    int32_t l = 0, e = 0;
++                    float h = 0.0f, max_cached = 0.0f;
++                    while (std::fscanf(f, "%d %d %f", &l, &e, &h) == 3) {
++                        if (h > 0.0f && l >= 0 && l < exp_layers && e >= 0 &&
++                            e < per_layer_exp[(size_t)l]) {
++                            cached[std::make_pair(l, e)] = h;
++                            if (h > max_cached) max_cached = h;
++                        }
++                    }
++                    std::fclose(f);
++                    int64_t applied = 0;
++                    if (!cached.empty() && max_cached > 0.0f) {
++                        const float scale = max_existing > 0.0f ? (max_existing / max_cached) : 1.0f;
++                        for (MoveUnit& mu : p->units) {
++                            if (mu.expert < 0) continue;
++                            auto it = cached.find(std::make_pair(mu.layer, mu.expert));
++                            if (it != cached.end()) {
++                                mu.profile_share = it->second * scale;
++                                ++applied;
++                            }
++                        }
++                        p->heat_cache_loaded = applied > 0;
++                        RAD_INFO("heat cache: warm-seeded %lld/%lld expert(s) from %s (fp=%016llx)",
++                                 (long long)applied, (long long)exp_experts, hc,
++                                 (unsigned long long)p->heat_fp);
++                    }
++                }
++            }
++        }
++    }
+ }
+ 
+ /* ------------------------------------------------------------------ slab classes */
+diff --git a/core/place/planner.h b/core/place/planner.h
+index ae96515..30bb94b 100644
+--- a/core/place/planner.h
++++ b/core/place/planner.h
+@@ -268,6 +268,11 @@ public:
+     /* Slab VRAM no weight occupies: shadow slots (the cost of dynamic placement) and the staging
+      * ring (the cost of offload). Reported separately from the tier totals. */
+     int64_t slab_overhead = 0;
++    /* Persistent heat-cache identity fingerprints (RADIANCE_HEAT_CACHE): 64-bit FNV-1a over model
++     * metadata, quantization, and routed weight geometry, plus per-layer expert counts. */
++    uint64_t heat_fp = 0;
++    uint64_t heat_per_layer_fp = 0;
++    bool     heat_cache_loaded = false;
+ 
+     /* What did not fit. `notes` holds whole-plan statements ("the budget is 3 GiB short");
+      * `unfit` holds per-unit misfits aggregated by class and reason, so hundreds of stranded

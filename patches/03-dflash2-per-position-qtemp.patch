@@ -1,0 +1,108 @@
+diff --git a/arch/common/rad_block_dflash2.h b/arch/common/rad_block_dflash2.h
+index 93786d5..631d33c 100644
+--- a/arch/common/rad_block_dflash2.h
++++ b/arch/common/rad_block_dflash2.h
+@@ -1938,6 +1938,11 @@ inline int declare_dflash2_from_meta(RadBuilder* b, Names& nm, const RadModelMet
+             return RAD_E_UNSUPPORTED;
+         }
+         dc.q_temp = 0.6;
++        if (const char* qt = std::getenv("RADIANCE_DFLASH_Q_TEMP"); qt && *qt) {
++            char* end = nullptr;
++            const double v = std::strtod(qt, &end);
++            if (end != qt && *end == 0 && v >= 0.05 && v <= 20.0) dc.q_temp = v;
++        }
+         dw.couple_draws = decl_b(b, nm.f("mtp_couple_draws"), RAD_U32,
+                                  {dg.max_seqs, RAD_MTP_COUPLE_DRAW_WORDS}, RAD_BUF_PERSIST);
+         dw.couple_state = decl_b(b, nm.f("mtp_couple_state"), RAD_U32,
+diff --git a/plugin/spechub/spechub.cpp b/plugin/spechub/spechub.cpp
+index e23ca98..3f785fc 100644
+--- a/plugin/spechub/spechub.cpp
++++ b/plugin/spechub/spechub.cpp
+@@ -8,6 +8,7 @@
+ 
+ #include <climits>
+ #include <cstddef>
++#include <cstdlib>
+ 
+ namespace {
+ 
+@@ -448,6 +449,14 @@ int rad_dflash_couple_args(const RadArgs* a, RadDflashCoupleCall* out) {
+     c.M = M; c.steps = steps; c.K = K; c.R = R; c.vocab = v; c.anchor_stride = astr;
+     c.q_temp = (float)rad_param_getf(a->p, a->n_p, "q_temp", 1.0);
+     if (!(c.q_temp > 0.0f) || c.q_temp > 1e6f) return RAD_E_INVAL;
++    static const float q_slope_env = [] {
++        const char* s = std::getenv("RADIANCE_DFLASH_Q_SLOPE");
++        if (!s || !*s) return 0.0f;
++        char* end = nullptr;
++        const double v = std::strtod(s, &end);
++        return (end != s && *end == 0 && v >= -0.5 && v <= 0.5) ? (float)v : 0.0f;
++    }();
++    c.q_slope = q_slope_env;
+     if ((c.ld_cand  = plane2(t[0], RAD_I32, M * steps, K)) < 0) return RAD_E_SHAPE;
+     if ((c.ld_unary = plane2(t[1], RAD_F32, M * steps, K)) < 0) return RAD_E_SHAPE;
+     if (t[2].data && (c.ld_hp = plane2(t[2], RAD_BF16, M * steps, R)) < 0) return RAD_E_SHAPE;
+diff --git a/plugin/spechub/spechub.h b/plugin/spechub/spechub.h
+index 34a4444..be594cf 100644
+--- a/plugin/spechub/spechub.h
++++ b/plugin/spechub/spechub.h
+@@ -79,6 +79,7 @@ struct RadDflashCoupleCall {
+     int64_t M, steps, K, R, vocab, anchor_stride;
+     int64_t ld_cand, ld_unary, ld_hp, ld_draw, ld_tok, st_round, st_row;
+     float   q_temp;
++    float   q_slope;
+ };
+ 
+ int rad_mtp_couple_propose_shape(const RadParam*, int, int, RadOpdDesc*);
+diff --git a/plugin/spechub/spechub.hip b/plugin/spechub/spechub.hip
+index 23f9435..b2dcba8 100644
+--- a/plugin/spechub/spechub.hip
++++ b/plugin/spechub/spechub.hip
+@@ -578,7 +578,7 @@ __device__ void dflash_couple_body(
+     const uint16_t* pred, const uint16_t* succ, const int32_t* card, const uint32_t* draw,
+     int32_t* tokens, uint32_t* state, int64_t steps, int64_t K, int64_t R, int64_t vocab,
+     int64_t astr, int64_t ld_cand, int64_t ld_unary, int64_t ld_hp, int64_t ld_draw,
+-    int64_t ld_tok, int64_t st_round, int64_t st_row, float q_temp) {
++    int64_t ld_tok, int64_t st_round, int64_t st_row, float q_temp, float q_slope) {
+     __shared__ float   sa[RAD_DFLASH_COUPLE_MAX_R];
+     __shared__ float   part[kDfThreads];
+     __shared__ float   sc[RAD_DFLASH_COUPLE_MAX_K];
+@@ -669,6 +669,7 @@ __device__ void dflash_couple_body(
+          * The eight: candidate k's place is the number of eligible candidates ahead of it (a higher
+          * score, or an equal one at a lower index), which is exactly the order the helper's repeated
+          * first-maximum scan takes them in. */
++        const float eff_q_l = fmaxf(0.05f, eff_q + (float)l * q_slope);
+         if (tid < K) {
+             const int32_t id = sid[tid];
+             const float   v  = sc[tid];
+@@ -679,7 +680,7 @@ __device__ void dflash_couple_body(
+                     const float   vk = sc[k];
+                     rank += (ik >= 0 && ik < vocab && vk == vk && (vk > v || (vk == v && k < tid)));
+                 }
+-                if (rank < 8) { slot_id[rank] = id; slot_v[rank] = v / eff_q; }
++                if (rank < 8) { slot_id[rank] = id; slot_v[rank] = v / eff_q_l; }
+             }
+         }
+         __syncthreads();
+@@ -766,11 +767,11 @@ __global__ __launch_bounds__(kDfThreads) void dflash_couple(
+     const uint16_t* pred, const uint16_t* succ, const int32_t* card, const uint32_t* draw,
+     int32_t* tokens, uint32_t* state, int64_t steps, int64_t K, int64_t R, int64_t vocab,
+     int64_t astr, int64_t ld_cand, int64_t ld_unary, int64_t ld_hp, int64_t ld_draw,
+-    int64_t ld_tok, int64_t st_round, int64_t st_row, float q_temp) {
++    int64_t ld_tok, int64_t st_round, int64_t st_row, float q_temp, float q_slope) {
+     if (CH::on) r4d_chain_wait();
+     dflash_couple_body(cand, unary, hp, anchor, pred, succ, card, draw, tokens, state, steps, K, R,
+                        vocab, astr, ld_cand, ld_unary, ld_hp, ld_draw, ld_tok, st_round, st_row,
+-                       q_temp);
++                       q_temp, q_slope);
+     if (CH::on) r4d_chain_done();
+ }
+ 
+@@ -785,7 +786,7 @@ int rad_mine_dflash_couple_launch(const RadArgs* a, RadStream stream) {
+                     dim3((unsigned)c.M), dim3(kDfThreads), 0,
+                     c.cand, c.unary, c.hp, c.anchor, c.pred, c.succ, c.card, c.draw, c.tokens,
+                     c.state, c.steps, c.K, c.R, c.vocab, c.anchor_stride, c.ld_cand, c.ld_unary,
+-                    c.ld_hp, c.ld_draw, c.ld_tok, c.st_round, c.st_row, c.q_temp);
++                    c.ld_hp, c.ld_draw, c.ld_tok, c.st_round, c.st_row, c.q_temp, c.q_slope);
+ }
+ 
+ int rad_mine_mtp_couple_propose_launch(const RadArgs* a, RadStream stream) {

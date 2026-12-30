@@ -1,0 +1,1150 @@
+{
+  "n_samples_per_arm": 1500,
+  "draft_stats": {
+    "DRAFT_OFF": {
+      "draft_accepted": 0,
+      "draft_tokens": 0,
+      "accept_pct": 0.0,
+      "verify_steps": 23999.0,
+      "avg_drafts_per_step": 0.0
+    },
+    "PATCHED_ADAPT": {
+      "draft_accepted": 20610,
+      "draft_tokens": 38399,
+      "accept_pct": 53.67,
+      "verify_steps": 8890.0,
+      "avg_drafts_per_step": 4.32
+    }
+  },
+  "tests": {
+    "story_word1_prefill": {
+      "n_a": 1500,
+      "n_b": 1500,
+      "bins": 24,
+      "df": 23,
+      "chi2": 30.6193,
+      "p_value": 0.1324,
+      "tv_distance": 0.196,
+      "top_a": [
+        [
+          "river",
+          718
+        ],
+        [
+          "sea",
+          153
+        ],
+        [
+          "great",
+          43
+        ],
+        [
+          "winding",
+          33
+        ],
+        [
+          "forest",
+          31
+        ],
+        [
+          "River",
+          26
+        ],
+        [
+          "Danube",
+          15
+        ],
+        [
+          "deep",
+          13
+        ],
+        [
+          "Yangtze",
+          12
+        ],
+        [
+          "sparkling",
+          11
+        ],
+        [
+          "banks",
+          11
+        ],
+        [
+          "green",
+          9
+        ]
+      ],
+      "top_b": [
+        [
+          "river",
+          713
+        ],
+        [
+          "sea",
+          154
+        ],
+        [
+          "great",
+          41
+        ],
+        [
+          "River",
+          33
+        ],
+        [
+          "forest",
+          28
+        ],
+        [
+          "winding",
+          27
+        ],
+        [
+          "banks",
+          17
+        ],
+        [
+          "Thames",
+          16
+        ],
+        [
+          "rushing",
+          12
+        ],
+        [
+          "sparkling",
+          11
+        ],
+        [
+          "Wadi",
+          9
+        ],
+        [
+          "Yangtze",
+          9
+        ]
+      ]
+    },
+    "story_word2_drafted": {
+      "n_a": 1500,
+      "n_b": 1500,
+      "bins": 29,
+      "df": 28,
+      "chi2": 32.0861,
+      "p_value": 0.271,
+      "tv_distance": 0.298,
+      "top_a": [
+        [
+          ",",
+          524
+        ],
+        [
+          "River",
+          192
+        ],
+        [
+          "river",
+          74
+        ],
+        [
+          "Thames",
+          30
+        ],
+        [
+          "of",
+          23
+        ],
+        [
+          "Vistula",
+          16
+        ],
+        [
+          "Ganga",
+          16
+        ],
+        [
+          "Severn",
+          11
+        ],
+        [
+          "forest",
+          10
+        ],
+        [
+          "hills",
+          9
+        ],
+        [
+          "Sea",
+          9
+        ],
+        [
+          "Elbe",
+          9
+        ]
+      ],
+      "top_b": [
+        [
+          ",",
+          480
+        ],
+        [
+          "River",
+          162
+        ],
+        [
+          "river",
+          87
+        ],
+        [
+          "Thames",
+          29
+        ],
+        [
+          "of",
+          25
+        ],
+        [
+          "Ganga",
+          17
+        ],
+        [
+          "Severn",
+          14
+        ],
+        [
+          "-",
+          11
+        ],
+        [
+          "Vistula",
+          11
+        ],
+        [
+          "lived",
+          10
+        ],
+        [
+          "called",
+          9
+        ],
+        [
+          "Aare",
+          9
+        ]
+      ]
+    },
+    "story_word3_drafted": {
+      "n_a": 1500,
+      "n_b": 1500,
+      "bins": 10,
+      "df": 9,
+      "chi2": 9.3042,
+      "p_value": 0.4097,
+      "tv_distance": 0.1267,
+      "top_a": [
+        [
+          ",",
+          627
+        ],
+        [
+          "there",
+          417
+        ],
+        [
+          "lived",
+          70
+        ],
+        [
+          "in",
+          58
+        ],
+        [
+          "River",
+          47
+        ],
+        [
+          "a",
+          39
+        ],
+        [
+          "of",
+          18
+        ],
+        [
+          "the",
+          14
+        ],
+        [
+          "river",
+          13
+        ],
+        [
+          "called",
+          8
+        ],
+        [
+          "Ganga",
+          4
+        ],
+        [
+          "an",
+          4
+        ]
+      ],
+      "top_b": [
+        [
+          ",",
+          641
+        ],
+        [
+          "there",
+          413
+        ],
+        [
+          "in",
+          60
+        ],
+        [
+          "River",
+          50
+        ],
+        [
+          "lived",
+          44
+        ],
+        [
+          "a",
+          30
+        ],
+        [
+          "the",
+          21
+        ],
+        [
+          "of",
+          20
+        ],
+        [
+          "river",
+          12
+        ],
+        [
+          "Sea",
+          5
+        ],
+        [
+          "\u00e9",
+          4
+        ],
+        [
+          "Kaveri",
+          4
+        ]
+      ]
+    },
+    "story_word4_drafted": {
+      "n_a": 1500,
+      "n_b": 1500,
+      "bins": 15,
+      "df": 14,
+      "chi2": 14.3643,
+      "p_value": 0.4229,
+      "tv_distance": 0.146,
+      "top_a": [
+        [
+          "there",
+          495
+        ],
+        [
+          "lived",
+          420
+        ],
+        [
+          ",",
+          131
+        ],
+        [
+          "a",
+          84
+        ],
+        [
+          "was",
+          52
+        ],
+        [
+          "in",
+          18
+        ],
+        [
+          "the",
+          16
+        ],
+        [
+          "an",
+          14
+        ],
+        [
+          "young",
+          14
+        ],
+        [
+          "river",
+          10
+        ],
+        [
+          "were",
+          9
+        ],
+        [
+          "something",
+          8
+        ]
+      ],
+      "top_b": [
+        [
+          "there",
+          483
+        ],
+        [
+          "lived",
+          445
+        ],
+        [
+          ",",
+          158
+        ],
+        [
+          "a",
+          78
+        ],
+        [
+          "was",
+          48
+        ],
+        [
+          "in",
+          24
+        ],
+        [
+          "an",
+          14
+        ],
+        [
+          "young",
+          14
+        ],
+        [
+          "the",
+          13
+        ],
+        [
+          "river",
+          10
+        ],
+        [
+          "River",
+          9
+        ],
+        [
+          "two",
+          6
+        ]
+      ]
+    },
+    "story_word5_drafted": {
+      "n_a": 1500,
+      "n_b": 1500,
+      "bins": 19,
+      "df": 18,
+      "chi2": 13.3961,
+      "p_value": 0.7675,
+      "tv_distance": 0.134,
+      "top_a": [
+        [
+          "lived",
+          431
+        ],
+        [
+          "a",
+          416
+        ],
+        [
+          "there",
+          95
+        ],
+        [
+          ",",
+          85
+        ],
+        [
+          "was",
+          80
+        ],
+        [
+          "an",
+          43
+        ],
+        [
+          "young",
+          24
+        ],
+        [
+          "NONE",
+          20
+        ],
+        [
+          "boy",
+          18
+        ],
+        [
+          "two",
+          17
+        ],
+        [
+          "old",
+          10
+        ],
+        [
+          "the",
+          10
+        ]
+      ],
+      "top_b": [
+        [
+          "a",
+          429
+        ],
+        [
+          "lived",
+          410
+        ],
+        [
+          "there",
+          127
+        ],
+        [
+          "was",
+          82
+        ],
+        [
+          ",",
+          76
+        ],
+        [
+          "an",
+          42
+        ],
+        [
+          "young",
+          22
+        ],
+        [
+          "two",
+          17
+        ],
+        [
+          "the",
+          14
+        ],
+        [
+          "old",
+          12
+        ],
+        [
+          "boy",
+          11
+        ],
+        [
+          "NONE",
+          10
+        ]
+      ]
+    },
+    "color_item1_drafted": {
+      "n_a": 1500,
+      "n_b": 1500,
+      "bins": 8,
+      "df": 7,
+      "chi2": 2.4614,
+      "p_value": 0.93,
+      "tv_distance": 0.0147,
+      "top_a": [
+        [
+          "orange",
+          1304
+        ],
+        [
+          "pink",
+          100
+        ],
+        [
+          "brown",
+          26
+        ],
+        [
+          "black",
+          22
+        ],
+        [
+          "cyan",
+          14
+        ],
+        [
+          "violet",
+          11
+        ],
+        [
+          "white",
+          7
+        ],
+        [
+          "dark",
+          2
+        ],
+        [
+          "silver",
+          2
+        ],
+        [
+          "gold",
+          1
+        ],
+        [
+          "pale",
+          1
+        ],
+        [
+          "ito",
+          1
+        ]
+      ],
+      "top_b": [
+        [
+          "orange",
+          1303
+        ],
+        [
+          "pink",
+          91
+        ],
+        [
+          "black",
+          29
+        ],
+        [
+          "brown",
+          24
+        ],
+        [
+          "violet",
+          13
+        ],
+        [
+          "cyan",
+          12
+        ],
+        [
+          "white",
+          7
+        ],
+        [
+          "gray",
+          4
+        ],
+        [
+          "lavender",
+          3
+        ],
+        [
+          "dark",
+          2
+        ],
+        [
+          "teal",
+          2
+        ],
+        [
+          "maroon",
+          2
+        ]
+      ]
+    },
+    "color_item2_drafted": {
+      "n_a": 1500,
+      "n_b": 1500,
+      "bins": 11,
+      "df": 10,
+      "chi2": 17.5997,
+      "p_value": 0.0621,
+      "tv_distance": 0.0713,
+      "top_a": [
+        [
+          "pink",
+          819
+        ],
+        [
+          "brown",
+          300
+        ],
+        [
+          "black",
+          214
+        ],
+        [
+          "orange",
+          73
+        ],
+        [
+          "white",
+          30
+        ],
+        [
+          "magenta",
+          15
+        ],
+        [
+          "cyan",
+          8
+        ],
+        [
+          "gray",
+          5
+        ],
+        [
+          "teal",
+          4
+        ],
+        [
+          "indigo",
+          4
+        ],
+        [
+          "silver",
+          3
+        ],
+        [
+          "gold",
+          3
+        ]
+      ],
+      "top_b": [
+        [
+          "pink",
+          734
+        ],
+        [
+          "brown",
+          357
+        ],
+        [
+          "black",
+          222
+        ],
+        [
+          "orange",
+          63
+        ],
+        [
+          "white",
+          41
+        ],
+        [
+          "magenta",
+          13
+        ],
+        [
+          "cyan",
+          12
+        ],
+        [
+          "gray",
+          9
+        ],
+        [
+          "teal",
+          8
+        ],
+        [
+          "violet",
+          7
+        ],
+        [
+          "indigo",
+          4
+        ],
+        [
+          "blue",
+          3
+        ]
+      ]
+    },
+    "color_item3_drafted": {
+      "n_a": 1500,
+      "n_b": 1500,
+      "bins": 9,
+      "df": 8,
+      "chi2": 25.1321,
+      "p_value": 0.0015,
+      "tv_distance": 0.0767,
+      "top_a": [
+        [
+          "brown",
+          866
+        ],
+        [
+          "white",
+          210
+        ],
+        [
+          "pink",
+          187
+        ],
+        [
+          "black",
+          120
+        ],
+        [
+          "orange",
+          54
+        ],
+        [
+          "gray",
+          18
+        ],
+        [
+          "magenta",
+          7
+        ],
+        [
+          "cyan",
+          3
+        ],
+        [
+          "indigo",
+          3
+        ],
+        [
+          "violet",
+          3
+        ],
+        [
+          "teal",
+          3
+        ],
+        [
+          "NONE",
+          3
+        ]
+      ],
+      "top_b": [
+        [
+          "brown",
+          774
+        ],
+        [
+          "white",
+          217
+        ],
+        [
+          "pink",
+          188
+        ],
+        [
+          "black",
+          184
+        ],
+        [
+          "orange",
+          48
+        ],
+        [
+          "gray",
+          20
+        ],
+        [
+          "magenta",
+          12
+        ],
+        [
+          "cyan",
+          8
+        ],
+        [
+          "grey",
+          7
+        ],
+        [
+          "violet",
+          6
+        ],
+        [
+          "tan",
+          4
+        ],
+        [
+          "silver",
+          4
+        ]
+      ]
+    }
+  },
+  "batched_verify_control_UPSTREAM_BASE_vs_PATCHED_ADAPT": {
+    "color_item1_drafted": {
+      "n_a": 1500,
+      "n_b": 1500,
+      "bins": 9,
+      "df": 8,
+      "chi2": 6.4302,
+      "p_value": 0.5992,
+      "tv_distance": 0.0187,
+      "top_a": [
+        [
+          "orange",
+          1293
+        ],
+        [
+          "pink",
+          96
+        ],
+        [
+          "brown",
+          32
+        ],
+        [
+          "black",
+          23
+        ],
+        [
+          "__tail__",
+          22
+        ],
+        [
+          "white",
+          13
+        ],
+        [
+          "cyan",
+          10
+        ],
+        [
+          "violet",
+          7
+        ],
+        [
+          "magenta",
+          4
+        ]
+      ],
+      "top_b": [
+        [
+          "orange",
+          1303
+        ],
+        [
+          "pink",
+          91
+        ],
+        [
+          "black",
+          29
+        ],
+        [
+          "brown",
+          24
+        ],
+        [
+          "__tail__",
+          17
+        ],
+        [
+          "violet",
+          13
+        ],
+        [
+          "cyan",
+          12
+        ],
+        [
+          "white",
+          7
+        ],
+        [
+          "gray",
+          4
+        ]
+      ]
+    },
+    "color_item2_drafted": {
+      "n_a": 1500,
+      "n_b": 1500,
+      "bins": 9,
+      "df": 8,
+      "chi2": 3.4709,
+      "p_value": 0.9014,
+      "tv_distance": 0.026,
+      "top_a": [
+        [
+          "pink",
+          718
+        ],
+        [
+          "brown",
+          364
+        ],
+        [
+          "black",
+          236
+        ],
+        [
+          "orange",
+          75
+        ],
+        [
+          "__tail__",
+          40
+        ],
+        [
+          "white",
+          37
+        ],
+        [
+          "magenta",
+          12
+        ],
+        [
+          "cyan",
+          12
+        ],
+        [
+          "violet",
+          6
+        ]
+      ],
+      "top_b": [
+        [
+          "pink",
+          734
+        ],
+        [
+          "brown",
+          357
+        ],
+        [
+          "black",
+          222
+        ],
+        [
+          "orange",
+          63
+        ],
+        [
+          "__tail__",
+          49
+        ],
+        [
+          "white",
+          41
+        ],
+        [
+          "magenta",
+          13
+        ],
+        [
+          "cyan",
+          12
+        ],
+        [
+          "gray",
+          9
+        ]
+      ]
+    },
+    "color_item3_drafted": {
+      "n_a": 1500,
+      "n_b": 1500,
+      "bins": 9,
+      "df": 8,
+      "chi2": 3.989,
+      "p_value": 0.8581,
+      "tv_distance": 0.0253,
+      "top_a": [
+        [
+          "brown",
+          764
+        ],
+        [
+          "white",
+          224
+        ],
+        [
+          "black",
+          206
+        ],
+        [
+          "pink",
+          173
+        ],
+        [
+          "orange",
+          55
+        ],
+        [
+          "__tail__",
+          40
+        ],
+        [
+          "gray",
+          22
+        ],
+        [
+          "magenta",
+          10
+        ],
+        [
+          "cyan",
+          6
+        ]
+      ],
+      "top_b": [
+        [
+          "brown",
+          774
+        ],
+        [
+          "white",
+          217
+        ],
+        [
+          "pink",
+          188
+        ],
+        [
+          "black",
+          184
+        ],
+        [
+          "__tail__",
+          49
+        ],
+        [
+          "orange",
+          48
+        ],
+        [
+          "gray",
+          20
+        ],
+        [
+          "magenta",
+          12
+        ],
+        [
+          "cyan",
+          8
+        ]
+      ]
+    }
+  }
+}

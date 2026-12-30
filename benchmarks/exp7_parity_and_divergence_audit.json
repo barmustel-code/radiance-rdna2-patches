@@ -1,0 +1,537 @@
+{
+  "protocol": {
+    "temperature": 0.0,
+    "seed": 42,
+    "max_tokens_short": 300,
+    "prompts_short": [
+      "dijkstra",
+      "ringbuf"
+    ],
+    "niah_contexts": [
+      "41.6K (early/mid/late needle)",
+      "168K (mid needle)"
+    ]
+  },
+  "vs_UPSTREAM_ADAPT": {
+    "ONLY_P01_PREFETCH": {
+      "dijkstra": {
+        "tokens_checked": 300,
+        "exact_tokens": true,
+        "exact_text": true,
+        "first_diff_token_idx": -1,
+        "ref_tok_at_diff": null,
+        "cand_tok_at_diff": null,
+        "max_d_lp_before_diff": 0.0,
+        "max_d_lp_all": 0.0,
+        "diff_excerpt": []
+      },
+      "ringbuf": {
+        "tokens_checked": 300,
+        "exact_tokens": true,
+        "exact_text": true,
+        "first_diff_token_idx": -1,
+        "ref_tok_at_diff": null,
+        "cand_tok_at_diff": null,
+        "max_d_lp_before_diff": 0.0,
+        "max_d_lp_all": 0.0,
+        "diff_excerpt": []
+      }
+    },
+    "ONLY_P01_SHARED": {
+      "dijkstra": {
+        "tokens_checked": 300,
+        "exact_tokens": true,
+        "exact_text": true,
+        "first_diff_token_idx": -1,
+        "ref_tok_at_diff": null,
+        "cand_tok_at_diff": null,
+        "max_d_lp_before_diff": 0.0,
+        "max_d_lp_all": 0.0,
+        "diff_excerpt": []
+      },
+      "ringbuf": {
+        "tokens_checked": 300,
+        "exact_tokens": true,
+        "exact_text": true,
+        "first_diff_token_idx": -1,
+        "ref_tok_at_diff": null,
+        "cand_tok_at_diff": null,
+        "max_d_lp_before_diff": 0.0,
+        "max_d_lp_all": 0.0,
+        "diff_excerpt": []
+      }
+    },
+    "ONLY_P02": {
+      "dijkstra": {
+        "tokens_checked": 300,
+        "exact_tokens": true,
+        "exact_text": true,
+        "first_diff_token_idx": -1,
+        "ref_tok_at_diff": null,
+        "cand_tok_at_diff": null,
+        "max_d_lp_before_diff": 0.0,
+        "max_d_lp_all": 0.0,
+        "diff_excerpt": []
+      },
+      "ringbuf": {
+        "tokens_checked": 300,
+        "exact_tokens": true,
+        "exact_text": true,
+        "first_diff_token_idx": -1,
+        "ref_tok_at_diff": null,
+        "cand_tok_at_diff": null,
+        "max_d_lp_before_diff": 0.0,
+        "max_d_lp_all": 0.0,
+        "diff_excerpt": []
+      }
+    },
+    "ONLY_P04": {
+      "dijkstra": {
+        "tokens_checked": 300,
+        "exact_tokens": true,
+        "exact_text": true,
+        "first_diff_token_idx": -1,
+        "ref_tok_at_diff": null,
+        "cand_tok_at_diff": null,
+        "max_d_lp_before_diff": 0.0,
+        "max_d_lp_all": 0.0,
+        "diff_excerpt": []
+      },
+      "ringbuf": {
+        "tokens_checked": 300,
+        "exact_tokens": true,
+        "exact_text": true,
+        "first_diff_token_idx": -1,
+        "ref_tok_at_diff": null,
+        "cand_tok_at_diff": null,
+        "max_d_lp_before_diff": 0.0,
+        "max_d_lp_all": 0.0,
+        "diff_excerpt": []
+      }
+    },
+    "ONLY_P05": {
+      "dijkstra": {
+        "tokens_checked": 300,
+        "exact_tokens": false,
+        "exact_text": false,
+        "first_diff_token_idx": 37,
+        "ref_tok_at_diff": " with",
+        "cand_tok_at_diff": ".",
+        "max_d_lp_before_diff": 0.087841,
+        "max_d_lp_all": 1.122585,
+        "diff_excerpt": [
+          "--- ref",
+          "+++ cand",
+          "@@ -2,9 +2,9 @@",
+          " ",
+          "-I should provide a well-structured implementation with:",
+          "-- Type hints (using modern syntax, `from __future__ import annotations` maybe, or just standard typing)",
+          "-- heapq",
+          "-- Graph representation as adjacency dict",
+          "-- Reconstruct path",
+          "-- Handle unreachable nodes",
+          "-- Maybe a small example",
+          "+I should provide a well-structured implementation. Let me think about the design:",
+          "+",
+          "+- Graph representation: adjacency dict mapping node -> list of (neighbor, weight)",
+          "+- Function: `dijkstra(graph, source)` returning distances dict and optionally predecessors for path reconstruction",
+          "+- Type hints: use `from __future__ import annotations`, `Hashable` nodes, `float` weights",
+          "+- Handle unreachable nodes (inf)",
+          "+- Path reconstruction helper",
+          " ",
+          "@@ -17,6 +17,10 @@",
+          " from collections import defaultdict",
+          "-from typing import Hashable, Iterable",
+          "+from typing import Any, Hashable, Iterable",
+          " "
+        ]
+      },
+      "ringbuf": {
+        "tokens_checked": 300,
+        "exact_tokens": false,
+        "exact_text": false,
+        "first_diff_token_idx": 42,
+        "ref_tok_at_diff": " Power",
+        "cand_tok_at_diff": " Separate",
+        "max_d_lp_before_diff": 0.098023,
+        "max_d_lp_all": 1.575171,
+        "diff_excerpt": [
+          "--- ref",
+          "+++ cand",
+          "@@ -4,9 +4,7 @@",
+          " - Single producer, single consumer",
+          "-- Power-of-two capacity, mask indexing",
+          "-- Separate cache lines for head/tail (alignas)",
+          "+- Separate cache lines for head/tail (alignas(std::hardware_destructive_interference_size) \u2014 note that's not guaranteed to be a constant in all implementations; can use a fallback)",
+          " - Producer: acquire load of consumer index, release store of producer index",
+          " - Consumer: acquire load of producer index, release store of consumer index",
+          "-- Use std::atomic_ref or a slot array with relaxed stores + release on index.",
+          "-",
+          "-Simplest correct approach: array of T slots, producer writes slot then release-stores head; consumer acquire-loads head, reads slot, then release-stores tail.",
+          "+- Use std::atomic_ref or just atomics with relaxed/acquire/release",
+          "+- Capacity power of two for masking",
+          " ",
+          "@@ -17,3 +15,2 @@",
+          " #include <cstddef>",
+          "-#include <memory>",
+          " #include <new>",
+          "@@ -22,12 +19,14 @@",
+          " ",
+          "-template <class T>",
+          "+template <class T, std::size_t Capacity>",
+          " class SpscRing {"
+        ]
+      }
+    },
+    "ONLY_P08_FULL": {
+      "dijkstra": {
+        "tokens_checked": 300,
+        "exact_tokens": true,
+        "exact_text": true,
+        "first_diff_token_idx": -1,
+        "ref_tok_at_diff": null,
+        "cand_tok_at_diff": null,
+        "max_d_lp_before_diff": 0.0,
+        "max_d_lp_all": 0.0,
+        "diff_excerpt": []
+      },
+      "ringbuf": {
+        "tokens_checked": 300,
+        "exact_tokens": true,
+        "exact_text": true,
+        "first_diff_token_idx": -1,
+        "ref_tok_at_diff": null,
+        "cand_tok_at_diff": null,
+        "max_d_lp_before_diff": 0.0,
+        "max_d_lp_all": 0.0,
+        "diff_excerpt": []
+      }
+    },
+    "STACK_01_05": {
+      "dijkstra": {
+        "tokens_checked": 300,
+        "exact_tokens": false,
+        "exact_text": false,
+        "first_diff_token_idx": 37,
+        "ref_tok_at_diff": " with",
+        "cand_tok_at_diff": ".",
+        "max_d_lp_before_diff": 0.087841,
+        "max_d_lp_all": 1.122585,
+        "diff_excerpt": [
+          "--- ref",
+          "+++ cand",
+          "@@ -2,9 +2,9 @@",
+          " ",
+          "-I should provide a well-structured implementation with:",
+          "-- Type hints (using modern syntax, `from __future__ import annotations` maybe, or just standard typing)",
+          "-- heapq",
+          "-- Graph representation as adjacency dict",
+          "-- Reconstruct path",
+          "-- Handle unreachable nodes",
+          "-- Maybe a small example",
+          "+I should provide a well-structured implementation. Let me think about the design:",
+          "+",
+          "+- Graph representation: adjacency dict mapping node -> list of (neighbor, weight)",
+          "+- Function: `dijkstra(graph, source)` returning distances dict and optionally predecessors for path reconstruction",
+          "+- Type hints: use `from __future__ import annotations`, `Hashable` nodes, `float` weights",
+          "+- Handle unreachable nodes (inf)",
+          "+- Path reconstruction helper",
+          " ",
+          "@@ -17,6 +17,10 @@",
+          " from collections import defaultdict",
+          "-from typing import Hashable, Iterable",
+          "+from typing import Any, Hashable, Iterable",
+          " "
+        ]
+      },
+      "ringbuf": {
+        "tokens_checked": 300,
+        "exact_tokens": false,
+        "exact_text": false,
+        "first_diff_token_idx": 42,
+        "ref_tok_at_diff": " Power",
+        "cand_tok_at_diff": " Separate",
+        "max_d_lp_before_diff": 0.098023,
+        "max_d_lp_all": 1.575171,
+        "diff_excerpt": [
+          "--- ref",
+          "+++ cand",
+          "@@ -4,9 +4,7 @@",
+          " - Single producer, single consumer",
+          "-- Power-of-two capacity, mask indexing",
+          "-- Separate cache lines for head/tail (alignas)",
+          "+- Separate cache lines for head/tail (alignas(std::hardware_destructive_interference_size) \u2014 note that's not guaranteed to be a constant in all implementations; can use a fallback)",
+          " - Producer: acquire load of consumer index, release store of producer index",
+          " - Consumer: acquire load of producer index, release store of consumer index",
+          "-- Use std::atomic_ref or a slot array with relaxed stores + release on index.",
+          "-",
+          "-Simplest correct approach: array of T slots, producer writes slot then release-stores head; consumer acquire-loads head, reads slot, then release-stores tail.",
+          "+- Use std::atomic_ref or just atomics with relaxed/acquire/release",
+          "+- Capacity power of two for masking",
+          " ",
+          "@@ -17,3 +15,2 @@",
+          " #include <cstddef>",
+          "-#include <memory>",
+          " #include <new>",
+          "@@ -22,12 +19,14 @@",
+          " ",
+          "-template <class T>",
+          "+template <class T, std::size_t Capacity>",
+          " class SpscRing {"
+        ]
+      }
+    },
+    "STACK_01_05_08_FUSE": {
+      "dijkstra": {
+        "tokens_checked": 300,
+        "exact_tokens": false,
+        "exact_text": false,
+        "first_diff_token_idx": 37,
+        "ref_tok_at_diff": " with",
+        "cand_tok_at_diff": ".",
+        "max_d_lp_before_diff": 0.087841,
+        "max_d_lp_all": 1.122585,
+        "diff_excerpt": [
+          "--- ref",
+          "+++ cand",
+          "@@ -2,9 +2,9 @@",
+          " ",
+          "-I should provide a well-structured implementation with:",
+          "-- Type hints (using modern syntax, `from __future__ import annotations` maybe, or just standard typing)",
+          "-- heapq",
+          "-- Graph representation as adjacency dict",
+          "-- Reconstruct path",
+          "-- Handle unreachable nodes",
+          "-- Maybe a small example",
+          "+I should provide a well-structured implementation. Let me think about the design:",
+          "+",
+          "+- Graph representation: adjacency dict mapping node -> list of (neighbor, weight)",
+          "+- Function: `dijkstra(graph, source)` returning distances dict and optionally predecessors for path reconstruction",
+          "+- Type hints: use `from __future__ import annotations`, `Hashable` nodes, `float` weights",
+          "+- Handle unreachable nodes (inf)",
+          "+- Path reconstruction helper",
+          " ",
+          "@@ -17,6 +17,10 @@",
+          " from collections import defaultdict",
+          "-from typing import Hashable, Iterable",
+          "+from typing import Any, Hashable, Iterable",
+          " "
+        ]
+      },
+      "ringbuf": {
+        "tokens_checked": 300,
+        "exact_tokens": false,
+        "exact_text": false,
+        "first_diff_token_idx": 42,
+        "ref_tok_at_diff": " Power",
+        "cand_tok_at_diff": " Separate",
+        "max_d_lp_before_diff": 0.098023,
+        "max_d_lp_all": 1.575171,
+        "diff_excerpt": [
+          "--- ref",
+          "+++ cand",
+          "@@ -4,9 +4,7 @@",
+          " - Single producer, single consumer",
+          "-- Power-of-two capacity, mask indexing",
+          "-- Separate cache lines for head/tail (alignas)",
+          "+- Separate cache lines for head/tail (alignas(std::hardware_destructive_interference_size) \u2014 note that's not guaranteed to be a constant in all implementations; can use a fallback)",
+          " - Producer: acquire load of consumer index, release store of producer index",
+          " - Consumer: acquire load of producer index, release store of consumer index",
+          "-- Use std::atomic_ref or a slot array with relaxed stores + release on index.",
+          "-",
+          "-Simplest correct approach: array of T slots, producer writes slot then release-stores head; consumer acquire-loads head, reads slot, then release-stores tail.",
+          "+- Use std::atomic_ref or just atomics with relaxed/acquire/release",
+          "+- Capacity power of two for masking",
+          " ",
+          "@@ -17,3 +15,2 @@",
+          " #include <cstddef>",
+          "-#include <memory>",
+          " #include <new>",
+          "@@ -22,12 +19,14 @@",
+          " ",
+          "-template <class T>",
+          "+template <class T, std::size_t Capacity>",
+          " class SpscRing {"
+        ]
+      }
+    },
+    "STACK_01_05_08_FULL": {
+      "dijkstra": {
+        "tokens_checked": 300,
+        "exact_tokens": false,
+        "exact_text": false,
+        "first_diff_token_idx": 37,
+        "ref_tok_at_diff": " with",
+        "cand_tok_at_diff": ".",
+        "max_d_lp_before_diff": 0.087841,
+        "max_d_lp_all": 1.122585,
+        "diff_excerpt": [
+          "--- ref",
+          "+++ cand",
+          "@@ -2,9 +2,9 @@",
+          " ",
+          "-I should provide a well-structured implementation with:",
+          "-- Type hints (using modern syntax, `from __future__ import annotations` maybe, or just standard typing)",
+          "-- heapq",
+          "-- Graph representation as adjacency dict",
+          "-- Reconstruct path",
+          "-- Handle unreachable nodes",
+          "-- Maybe a small example",
+          "+I should provide a well-structured implementation. Let me think about the design:",
+          "+",
+          "+- Graph representation: adjacency dict mapping node -> list of (neighbor, weight)",
+          "+- Function: `dijkstra(graph, source)` returning distances dict and optionally predecessors for path reconstruction",
+          "+- Type hints: use `from __future__ import annotations`, `Hashable` nodes, `float` weights",
+          "+- Handle unreachable nodes (inf)",
+          "+- Path reconstruction helper",
+          " ",
+          "@@ -17,6 +17,10 @@",
+          " from collections import defaultdict",
+          "-from typing import Hashable, Iterable",
+          "+from typing import Any, Hashable, Iterable",
+          " "
+        ]
+      },
+      "ringbuf": {
+        "tokens_checked": 300,
+        "exact_tokens": false,
+        "exact_text": false,
+        "first_diff_token_idx": 42,
+        "ref_tok_at_diff": " Power",
+        "cand_tok_at_diff": " Separate",
+        "max_d_lp_before_diff": 0.098023,
+        "max_d_lp_all": 1.575171,
+        "diff_excerpt": [
+          "--- ref",
+          "+++ cand",
+          "@@ -4,9 +4,7 @@",
+          " - Single producer, single consumer",
+          "-- Power-of-two capacity, mask indexing",
+          "-- Separate cache lines for head/tail (alignas)",
+          "+- Separate cache lines for head/tail (alignas(std::hardware_destructive_interference_size) \u2014 note that's not guaranteed to be a constant in all implementations; can use a fallback)",
+          " - Producer: acquire load of consumer index, release store of producer index",
+          " - Consumer: acquire load of producer index, release store of consumer index",
+          "-- Use std::atomic_ref or a slot array with relaxed stores + release on index.",
+          "-",
+          "-Simplest correct approach: array of T slots, producer writes slot then release-stores head; consumer acquire-loads head, reads slot, then release-stores tail.",
+          "+- Use std::atomic_ref or just atomics with relaxed/acquire/release",
+          "+- Capacity power of two for masking",
+          " ",
+          "@@ -17,3 +15,2 @@",
+          " #include <cstddef>",
+          "-#include <memory>",
+          " #include <new>",
+          "@@ -22,12 +19,14 @@",
+          " ",
+          "-template <class T>",
+          "+template <class T, std::size_t Capacity>",
+          " class SpscRing {"
+        ]
+      }
+    }
+  },
+  "patch08_vs_STACK_01_05": {
+    "STACK_01_05_08_FUSE": {
+      "dijkstra": {
+        "tokens_checked": 300,
+        "exact_tokens": true,
+        "exact_text": true,
+        "first_diff_token_idx": -1,
+        "ref_tok_at_diff": null,
+        "cand_tok_at_diff": null,
+        "max_d_lp_before_diff": 0.0,
+        "max_d_lp_all": 0.0,
+        "diff_excerpt": []
+      },
+      "ringbuf": {
+        "tokens_checked": 300,
+        "exact_tokens": true,
+        "exact_text": true,
+        "first_diff_token_idx": -1,
+        "ref_tok_at_diff": null,
+        "cand_tok_at_diff": null,
+        "max_d_lp_before_diff": 0.0,
+        "max_d_lp_all": 0.0,
+        "diff_excerpt": []
+      }
+    },
+    "STACK_01_05_08_FULL": {
+      "dijkstra": {
+        "tokens_checked": 300,
+        "exact_tokens": true,
+        "exact_text": true,
+        "first_diff_token_idx": -1,
+        "ref_tok_at_diff": null,
+        "cand_tok_at_diff": null,
+        "max_d_lp_before_diff": 0.0,
+        "max_d_lp_all": 0.0,
+        "diff_excerpt": []
+      },
+      "ringbuf": {
+        "tokens_checked": 300,
+        "exact_tokens": true,
+        "exact_text": true,
+        "first_diff_token_idx": -1,
+        "ref_tok_at_diff": null,
+        "cand_tok_at_diff": null,
+        "max_d_lp_before_diff": 0.0,
+        "max_d_lp_all": 0.0,
+        "diff_excerpt": []
+      }
+    }
+  },
+  "patch09_longctx_niah": {
+    "STACK_01_08": {
+      "niah_41k_early": {
+        "prompt_tokens": 41633,
+        "expected": "COBALT-FALCON-7492",
+        "content": "COBALT-FALCON-7492",
+        "pass": true
+      },
+      "niah_41k_mid": {
+        "prompt_tokens": 41633,
+        "expected": "AMBER-QUARTZ-3819",
+        "content": "AMBER-QUARTZ-3819",
+        "pass": true
+      },
+      "niah_41k_late": {
+        "prompt_tokens": 41633,
+        "expected": "VERDANT-PRISM-6054",
+        "content": "VERDANT-PRISM-6054",
+        "pass": true
+      },
+      "niah_168k_mid": {
+        "prompt_tokens": 168083,
+        "expected": "OBSIDIAN-COMET-9127",
+        "content": "OBSIDIAN-COMET-9127",
+        "pass": true
+      }
+    },
+    "STACK_01_09": {
+      "niah_41k_early": {
+        "prompt_tokens": 41633,
+        "expected": "COBALT-FALCON-7492",
+        "content": "COBALT-FALCON-7492",
+        "pass": true
+      },
+      "niah_41k_mid": {
+        "prompt_tokens": 41633,
+        "expected": "AMBER-QUARTZ-3819",
+        "content": "AMBER-QUARTZ-3819",
+        "pass": true
+      },
+      "niah_41k_late": {
+        "prompt_tokens": 41633,
+        "expected": "VERDANT-PRISM-6054",
+        "content": "VERDANT-PRISM-6054",
+        "pass": true
+      },
+      "niah_168k_mid": {
+        "prompt_tokens": 168083,
+        "expected": "OBSIDIAN-COMET-9127",
+        "content": "OBSIDIAN-COMET-9127",
+        "pass": true
+      }
+    }
+  }
+}

@@ -1,0 +1,203 @@
+# Raw rocprofv3 Kernel Timing Summaries (gfx1030 / RX 6900 XT)
+# Command: rocprofv3 --kernel-trace --stats --output-format csv -- radiance --config qwen4-256k-vision-bench-10g.yaml
+# Model:   Qwen4-35B-A3B IQ4R-V4 + DFlash2 + Vision (adaptive draft depth)
+# Note:    Raw CSV rows exported directly from rocprofv3 kernel_stats.csv (zero path PII).
+
+=== CAPTURE 1: SHORT-CONTEXT BASELINE (all switches off, usage={"prompt_tokens": 38, "completion_tokens": 180, "total_tokens": 218, "prompt_tokens_details": {"cached_tokens": 0}, "completion_tokens_details": {"reasoning_tokens": 180}}) ===
+-- Target kernels (Patches 02, 05, 08) --
+Name,Calls,TotalDurationNs,AverageNs,Percentage,MinNs,MaxNs,StdDev
+"void (anonymous namespace)::moe_iqr_kernel<r2d_iqr_dev::FormT<6u, 4u, 0u, 16u, 0u, 3u>, 2u, 2u, false, 1u, 1u, r4dchain, true>(signed char const*, float const*, (anonymous namespace)::IqrCls, (anonymous namespace)::IqrCls, (anonymous namespace)::IqrCls, (anonymous namespace)::IqrCls, int const*, int const*, unsigned short*, unsigned int const*, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int)",1760,389594332,221360.415909,11.76,72880,1863352,150088.860229
+"void (anonymous namespace)::moe_w4nl_gemv_2lpr_kernel<2u, 8u, r4dchain, true>((anonymous namespace)::Route, (anonymous namespace)::Cls, (anonymous namespace)::Cls, (anonymous namespace)::Cls, (anonymous namespace)::Cls, (anonymous namespace)::Lv)",1760,374121734,212569.167045,11.30,41400,1215562,189140.313916
+"void (anonymous namespace)::hcf_upmix_kernel<1, 4, 256, false, 16, true, r4dchain, 0, 0>(unsigned short const*, float const*, long, int, int, unsigned char const*, long, unsigned short const*, unsigned short const*, long, float const*, float, float const*, unsigned short*, long, unsigned char*, float*, long, long, unsigned char*, float*, long, long, int, int, int)",3565,111193403,31190.295372,3.36,20440,47000,3158.655883
+"void (anonymous namespace)::moe_w4nl_gemv_2lpr_kernel<4u, 8u, r4dchain, true>((anonymous namespace)::Route, (anonymous namespace)::Cls, (anonymous namespace)::Cls, (anonymous namespace)::Cls, (anonymous namespace)::Cls, (anonymous namespace)::Lv)",40,72639186,1815979.650000,2.19,1265121,2478244,269313.377289
+"void (anonymous namespace)::moe_iqr_kernel<r2d_iqr_dev::FormT<6u, 4u, 0u, 16u, 0u, 3u>, 1u, 4u, false, 1u, 1u, r4dchain, false>(signed char const*, float const*, (anonymous namespace)::IqrCls, (anonymous namespace)::IqrCls, (anonymous namespace)::IqrCls, (anonymous namespace)::IqrCls, int const*, int const*, unsigned short*, unsigned int const*, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int)",40,60148887,1503722.175000,1.82,1045761,2145323,257325.541878
+"void (anonymous namespace)::hcf_normdec_kernel<4, r4dchain, true, false>(unsigned short*, long, float const*, float, unsigned short const*, float*, unsigned short*, unsigned short*, long, int, float, unsigned short const*, long, unsigned short const*, long)",3510,41252872,11752.954986,1.25,5600,244480,13000.297361
+"void (anonymous namespace)::hcf_upmix_kernel<1, 4, 256, false, 16, true, r4dchain, 0, 1>(unsigned short const*, float const*, long, int, int, unsigned char const*, long, unsigned short const*, unsigned short const*, long, float const*, float, float const*, unsigned short*, long, unsigned char*, float*, long, long, unsigned char*, float*, long, long, int, int, int)",80,4337366,54217.075000,0.1310,44320,58080,2548.168371
+"void (anonymous namespace)::hcf_normdec_kernel<4, r4dchain, false, false>(unsigned short*, long, float const*, float, unsigned short const*, float*, unsigned short*, unsigned short*, long, int, float, unsigned short const*, long, unsigned short const*, long)",135,2397682,17760.607407,0.0724,5280,59280,14338.247908
+
+-- Top 20 kernels by TotalDurationNs --
+Name,Calls,TotalDurationNs,AverageNs,Percentage,MinNs,MaxNs,StdDev
+"(anonymous namespace)::aql_copy_link(unsigned int __vector(4) const*, unsigned int __vector(4)*, unsigned long)",28014,1082358135,38636.329514,32.68,1480,68916704,456245.336981
+"void (anonymous namespace)::moe_iqr_kernel<r2d_iqr_dev::FormT<6u, 4u, 0u, 16u, 0u, 3u>, 2u, 2u, false, 1u, 1u, r4dchain, true>(signed char const*, float const*, (anonymous namespace)::IqrCls, (anonymous namespace)::IqrCls, (anonymous namespace)::IqrCls, (anonymous namespace)::IqrCls, int const*, int const*, unsigned short*, unsigned int const*, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int)",1760,389594332,221360.415909,11.76,72880,1863352,150088.860229
+"void (anonymous namespace)::moe_w4nl_gemv_2lpr_kernel<2u, 8u, r4dchain, true>((anonymous namespace)::Route, (anonymous namespace)::Cls, (anonymous namespace)::Cls, (anonymous namespace)::Cls, (anonymous namespace)::Cls, (anonymous namespace)::Lv)",1760,374121734,212569.167045,11.30,41400,1215562,189140.313916
+"void r2d_gemm_i8v_kernel<8, 2, 128, r4dchain>(unsigned char const*, float const*, unsigned char const*, unsigned short const*, __hip_bfloat16*, int, int, int, int, int, int, int, int, int)",6072,209301968,34470.021080,6.32,3720,2178723,36574.850794
+"void (anonymous namespace)::iqr_tile_kernel<r2d_iqr_dev::FormT<6u, 5u, 0u, 16u, 0u, 3u>, 4u, 1u, r4dchain>(r2d_iqr_dev::Ctx, signed char const*, float const*, unsigned short*, unsigned int, unsigned int, unsigned int, unsigned int)",1760,121516563,69043.501705,3.67,33880,7528071,178935.534081
+"void (anonymous namespace)::hcf_upmix_kernel<1, 4, 256, false, 16, true, r4dchain, 0, 0>(unsigned short const*, float const*, long, int, int, unsigned char const*, long, unsigned short const*, unsigned short const*, long, float const*, float, float const*, unsigned short*, long, unsigned char*, float*, long, long, unsigned char*, float*, long, long, int, int, int)",3565,111193403,31190.295372,3.36,20440,47000,3158.655883
+"(anonymous namespace)::xp_plan(float const*, unsigned int, unsigned int, unsigned int, void** const*, int const*, int const*, rad::XpPools, unsigned long, unsigned long, rad::XpRec*, int*, rad::XpBox*, unsigned int, rad::XpStats*, int, float const*)",1716,91895945,53552.415501,2.77,15920,614041,38168.004904
+"(anonymous namespace)::xp_logits(unsigned short const*, unsigned short const*, float*, unsigned int, unsigned int, unsigned int)",1716,83300495,48543.412005,2.51,16000,1925432,107287.375528
+"void (anonymous namespace)::moe_w4nl_gemv_2lpr_kernel<4u, 8u, r4dchain, true>((anonymous namespace)::Route, (anonymous namespace)::Cls, (anonymous namespace)::Cls, (anonymous namespace)::Cls, (anonymous namespace)::Cls, (anonymous namespace)::Lv)",40,72639186,1815979.650000,2.19,1265121,2478244,269313.377289
+"void (anonymous namespace)::hcf_down_dec1_kernel<8, 4, r4dchain, true>(unsigned short const*, unsigned char const*, long, float*, long, int, int, int, unsigned int*, int, float const*, unsigned short*, long)",3564,66470550,18650.547138,2.01,9520,73480,3733.537331
+"void (anonymous namespace)::moe_iqr_kernel<r2d_iqr_dev::FormT<6u, 4u, 0u, 16u, 0u, 3u>, 1u, 4u, false, 1u, 1u, r4dchain, false>(signed char const*, float const*, (anonymous namespace)::IqrCls, (anonymous namespace)::IqrCls, (anonymous namespace)::IqrCls, (anonymous namespace)::IqrCls, int const*, int const*, unsigned short*, unsigned int const*, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int)",40,60148887,1503722.175000,1.82,1045761,2145323,257325.541878
+"void (anonymous namespace)::r2d_gemm_i8v_gated_kernel<8, 1, r4dchain>(unsigned char const*, float const*, unsigned char const*, unsigned short const*, unsigned short*, unsigned char*, float*, unsigned int*, int, int, int, int, int, int, int, int, int)",1980,58249728,29419.054545,1.76,14440,103920,20576.302428
+(anonymous namespace)::r4dchain_wtab_patch(rad::WtabPatch),5715,56284139,9848.493263,1.70,1360,55920,6227.079882
+"void (anonymous namespace)::logits_wmma_kernel<true, 1, 1, 0u, 1, r4dchain>(unsigned short const*, unsigned char const*, float*, int, int, long, long, long, long)",44,51784038,1176909.954545,1.56,1121281,1270602,26876.814885
+"void r2d_gdn_conv_recurrent_t512_kernel<0, 1, 0, 8, r4dchain>(void const*, void const*, long, float const*, float const*, ru_state<0>::T*, long, long, unsigned short*, unsigned char*, float*, long, long, int const*, int const*, long, int const*, unsigned short const*, long, float const*, float, int, int, int, float, float, RuConv)",1320,42249666,32007.322727,1.28,24561,41720,2674.203366
+"void (anonymous namespace)::hcf_normdec_kernel<4, r4dchain, true, false>(unsigned short*, long, float const*, float, unsigned short const*, float*, unsigned short*, unsigned short*, long, int, float, unsigned short const*, long, unsigned short const*, long)",3510,41252872,11752.954986,1.25,5600,244480,13000.297361
+"void (anonymous namespace)::qsa_select_kernel<false, r4dchain>(float const*, int const*, int const*, int const*, int const*, int*, int*, int*, int, int, int, int, int, int, int, int)",450,32501841,72226.313333,0.9813,12800,94200,6163.831146
+"void (anonymous namespace)::gated_quant_fp8_kernel<0, true, true, 1u, r4dchain>(unsigned short const*, unsigned short*, unsigned char*, float*, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int)",1800,30185449,16769.693889,0.9114,7160,101920,6932.380637
+"void (anonymous namespace)::qsa_score_kernel<4, 4, r4dchain>(__hip_bfloat16 const*, __hip_bfloat16 const*, int const*, int const*, int const*, float*, int, int, int, int, int, int, int, int)",440,24831235,56434.625000,0.7497,24200,71320,4499.787685
+"void r2d_gemm_w2a8_gemv_kernel<8, r4dchain>(signed char const*, float const*, unsigned int const*, unsigned int const*, __hip_bfloat16*, int, int, int)",44,23733199,539390.886364,0.7165,494761,593441,24389.404745
+
+=== CAPTURE 2: SHORT-CONTEXT PATCHED (P02 + P05 + P08, usage={"prompt_tokens": 38, "completion_tokens": 180, "total_tokens": 218, "prompt_tokens_details": {"cached_tokens": 0}, "completion_tokens_details": {"reasoning_tokens": 180}}) ===
+-- Target kernels (Patches 02, 05, 08) --
+Name,Calls,TotalDurationNs,AverageNs,Percentage,MinNs,MaxNs,StdDev
+"void (anonymous namespace)::moe_iqr_kernel<r2d_iqr_dev::FormT<6u, 4u, 0u, 16u, 0u, 3u>, 1u, 4u, false, 1u, 1u, r4dchain, false>(signed char const*, float const*, (anonymous namespace)::IqrCls, (anonymous namespace)::IqrCls, (anonymous namespace)::IqrCls, (anonymous namespace)::IqrCls, int const*, int const*, unsigned short*, unsigned int const*, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int)",2120,434440142,204924.595283,12.50,58080,2105363,217860.420843
+"void (anonymous namespace)::moe_w4nl_gemv_2lpr_kernel<2u, 8u, r4dchain, false>((anonymous namespace)::Route, (anonymous namespace)::Cls, (anonymous namespace)::Cls, (anonymous namespace)::Cls, (anonymous namespace)::Cls, (anonymous namespace)::Lv)",2080,222724364,107079.021154,6.41,32240,514200,74813.203313
+"void (anonymous namespace)::hcf_up_mix_quant_dec1_256_kernel<8, r4dchain, true>(float const*, long, int, int, unsigned char const*, long, unsigned short const*, unsigned int*, unsigned short*, long, unsigned char*, float*, long, long, unsigned char*, float*, long, long, int, int, int)",4212,72613055,17239.566714,2.09,12600,48960,1667.169220
+"void (anonymous namespace)::hcf_normdec_split_kernel<r4dchain, true>(unsigned short*, long, float const*, float, unsigned short const*, float*, unsigned short*, float*, float*, long, int, int, float, unsigned short const*, long, unsigned short const*, long)",4056,37700378,9294.964990,1.08,4680,22920,1741.884612
+"void (anonymous namespace)::moe_w4nl_gemv_2lpr_kernel<4u, 8u, r4dchain, false>((anonymous namespace)::Route, (anonymous namespace)::Cls, (anonymous namespace)::Cls, (anonymous namespace)::Cls, (anonymous namespace)::Cls, (anonymous namespace)::Lv)",40,33094531,827363.275000,0.9523,587201,1416802,178116.256823
+"void (anonymous namespace)::hcf_normdec_kernel<4, r4dchain, true, false>(unsigned short*, long, float const*, float, unsigned short const*, float*, unsigned short*, unsigned short*, long, int, float, unsigned short const*, long, unsigned short const*, long)",78,4909088,62937.025641,0.1413,19240,169041,23910.169341
+"void (anonymous namespace)::hcf_upmix_kernel<1, 4, 256, false, 16, true, r4dchain, 0, 1>(unsigned short const*, float const*, long, int, int, unsigned char const*, long, unsigned short const*, unsigned short const*, long, float const*, float, float const*, unsigned short*, long, unsigned char*, float*, long, long, unsigned char*, float*, long, long, int, int, int)",80,4339007,54237.587500,0.1249,48920,73160,3698.168588
+"void (anonymous namespace)::hcf_normdec_split_kernel<r4dchain, false>(unsigned short*, long, float const*, float, unsigned short const*, float*, unsigned short*, float*, float*, long, int, int, float, unsigned short const*, long, unsigned short const*, long)",157,2741162,17459.630573,0.0789,5680,41440,14426.933586
+"void (anonymous namespace)::hcf_normdec_kernel<4, r4dchain, false, false>(unsigned short*, long, float const*, float, unsigned short const*, float*, unsigned short*, unsigned short*, long, int, float, unsigned short const*, long, unsigned short const*, long)",2,52720,26360.000000,1.517e-03,5400,47320,29641.916267
+"void (anonymous namespace)::hcf_up_mix_quant_dec1_256_kernel<1, r4dchain, true>(float const*, long, int, int, unsigned char const*, long, unsigned short const*, unsigned int*, unsigned short*, long, unsigned char*, float*, long, long, unsigned char*, float*, long, long, int, int, int)",1,11680,11680.000000,3.361e-04,11680,11680,0.00000000e+00
+
+-- Top 20 kernels by TotalDurationNs --
+Name,Calls,TotalDurationNs,AverageNs,Percentage,MinNs,MaxNs,StdDev
+"(anonymous namespace)::aql_copy_link(unsigned int __vector(4) const*, unsigned int __vector(4)*, unsigned long)",29144,1316851469,45184.307885,37.89,1520,87110305,809107.173183
+"void (anonymous namespace)::moe_iqr_kernel<r2d_iqr_dev::FormT<6u, 4u, 0u, 16u, 0u, 3u>, 1u, 4u, false, 1u, 1u, r4dchain, false>(signed char const*, float const*, (anonymous namespace)::IqrCls, (anonymous namespace)::IqrCls, (anonymous namespace)::IqrCls, (anonymous namespace)::IqrCls, int const*, int const*, unsigned short*, unsigned int const*, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int)",2120,434440142,204924.595283,12.50,58080,2105363,217860.420843
+"void r2d_gemm_i8v_kernel<8, 2, 128, r4dchain>(unsigned char const*, float const*, unsigned char const*, unsigned short const*, __hip_bfloat16*, int, int, int, int, int, int, int, int, int)",7176,312956617,43611.568701,9.01,3720,71480236,843686.769570
+"void (anonymous namespace)::moe_w4nl_gemv_2lpr_kernel<2u, 8u, r4dchain, false>((anonymous namespace)::Route, (anonymous namespace)::Cls, (anonymous namespace)::Cls, (anonymous namespace)::Cls, (anonymous namespace)::Cls, (anonymous namespace)::Lv)",2080,222724364,107079.021154,6.41,32240,514200,74813.203313
+"void (anonymous namespace)::iqr_tile_kernel<r2d_iqr_dev::FormT<6u, 5u, 0u, 16u, 0u, 3u>, 4u, 1u, r4dchain>(r2d_iqr_dev::Ctx, signed char const*, float const*, unsigned short*, unsigned int, unsigned int, unsigned int, unsigned int)",2080,115593072,55573.592308,3.33,33760,145921,12123.543384
+"(anonymous namespace)::xp_plan(float const*, unsigned int, unsigned int, unsigned int, void** const*, int const*, int const*, rad::XpPools, unsigned long, unsigned long, rad::XpRec*, int*, rad::XpBox*, unsigned int, rad::XpStats*, int, float const*)",2028,106651595,52589.543886,3.07,13000,349721,32644.848236
+"(anonymous namespace)::xp_logits(unsigned short const*, unsigned short const*, float*, unsigned int, unsigned int, unsigned int)",2028,92148451,45438.092209,2.65,16080,850362,84780.357686
+"void (anonymous namespace)::r2d_gemm_i8v_gated_kernel<8, 1, r4dchain>(unsigned char const*, float const*, unsigned char const*, unsigned short const*, unsigned short*, unsigned char*, float*, unsigned int*, int, int, int, int, int, int, int, int, int)",2340,91444119,39078.683333,2.63,15000,163920,22204.848785
+"void (anonymous namespace)::hcf_down_dec1_kernel<8, 4, r4dchain, true>(unsigned short const*, unsigned char const*, long, float*, long, int, int, int, unsigned int*, int, float const*, unsigned short*, long)",4212,74806830,17760.405983,2.15,11880,51800,3804.466614
+"void (anonymous namespace)::hcf_up_mix_quant_dec1_256_kernel<8, r4dchain, true>(float const*, long, int, int, unsigned char const*, long, unsigned short const*, unsigned int*, unsigned short*, long, unsigned char*, float*, long, long, unsigned char*, float*, long, long, int, int, int)",4212,72613055,17239.566714,2.09,12600,48960,1667.169220
+"void (anonymous namespace)::logits_wmma_kernel<true, 1, 1, 0u, 1, r4dchain>(unsigned short const*, unsigned char const*, float*, int, int, long, long, long, long)",52,60612609,1165627.096154,1.74,1106162,1285362,33558.481884
+(anonymous namespace)::r4dchain_wtab_patch(rad::WtabPatch),5569,57524607,10329.432034,1.66,1400,43720,6932.283551
+"void r2d_gdn_conv_recurrent_t512_kernel<0, 1, 0, 8, r4dchain>(void const*, void const*, long, float const*, float const*, ru_state<0>::T*, long, long, unsigned short*, unsigned char*, float*, long, long, int const*, int const*, long, int const*, unsigned short const*, long, float const*, float, int, int, int, float, float, RuConv)",1560,48636546,31177.273077,1.40,24360,46640,2787.212556
+"void (anonymous namespace)::gated_quant_fp8_kernel<0, true, true, 1u, r4dchain>(unsigned short const*, unsigned short*, unsigned char*, float*, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int)",2120,45194540,21318.179245,1.30,7040,116600,10734.379011
+"void (anonymous namespace)::hcf_normdec_split_kernel<r4dchain, true>(unsigned short*, long, float const*, float, unsigned short const*, float*, unsigned short*, float*, float*, long, int, int, float, unsigned short const*, long, unsigned short const*, long)",4056,37700378,9294.964990,1.08,4680,22920,1741.884612
+"void (anonymous namespace)::moe_w4nl_gemv_2lpr_kernel<4u, 8u, r4dchain, false>((anonymous namespace)::Route, (anonymous namespace)::Cls, (anonymous namespace)::Cls, (anonymous namespace)::Cls, (anonymous namespace)::Cls, (anonymous namespace)::Lv)",40,33094531,827363.275000,0.9523,587201,1416802,178116.256823
+"void r2d_gemm_w2a8_gemv_kernel<8, r4dchain>(signed char const*, float const*, unsigned int const*, unsigned int const*, __hip_bfloat16*, int, int, int)",52,28369203,545561.596154,0.8164,510641,605001,22380.507831
+"void (anonymous namespace)::router_gemm_topk_scatter_kernel<8u, 8u, true, r4dchain, 8>(unsigned short const*, unsigned short const*, unsigned short const*, unsigned short*, unsigned short*, int*, unsigned short*, int*, int*, int*, unsigned int*, (anonymous namespace)::RgGeom, r2d_moesort::(anonymous namespace)::Protect)",2080,26523524,12751.694231,0.7633,10600,42880,2903.008494
+"void (anonymous namespace)::qsa_select_kernel<false, r4dchain>(float const*, int const*, int const*, int const*, int const*, int*, int*, int*, int, int, int, int, int, int, int, int)",530,25123113,47402.100000,0.7230,10600,92800,6632.315174
+"void (anonymous namespace)::qsa_score_kernel<4, 4, r4dchain>(__hip_bfloat16 const*, __hip_bfloat16 const*, int const*, int const*, int const*, float*, int, int, int, int, int, int, int, int)",520,16938581,32574.194231,0.4874,28640,42520,1963.044219
+
+=== CAPTURE 3: LONG-CONTEXT ~21K QSA BASELINE (Patch 09 off, usage={"prompt_tokens": 27667, "completion_tokens": 160, "total_tokens": 27827, "prompt_tokens_details": {"cached_tokens": 0}, "completion_tokens_details": {"reasoning_tokens": 113}}) ===
+-- Target kernels (Patch 09: GQA8 decode + QSA score/select) --
+Name,Calls,TotalDurationNs,AverageNs,Percentage,MinNs,MaxNs,StdDev
+"void r2d_attn_decode_kernel<2, 16, 256, 8, 4, 0, 104093627, 0>(R2dArgs, int)",470,37749852,80318.834043,0.4250,75160,107360,2894.832825
+"void (anonymous namespace)::qsa_score_pf_kernel<4, R2dUnchained>(unsigned short const*, unsigned short const*, int const*, int const*, int const*, float*, int, int, int, int, int, int, int, int)",127,35096288,276348.724409,0.3951,55240,511321,132455.356695
+"void (anonymous namespace)::qsa_score_kernel<4, 4, r4dchain>(__hip_bfloat16 const*, __hip_bfloat16 const*, int const*, int const*, int const*, float*, int, int, int, int, int, int, int, int)",470,33888686,72103.587234,0.3815,60440,91360,5500.644660
+"void (anonymous namespace)::qsa_local_kernel<false, R2dUnchained>(float const*, int const*, int const*, int const*, int const*, unsigned int*, int*, int*, int, int, int, int, int, int, int)",470,6444966,13712.693617,0.0726,12560,18680,573.647804
+"void r2d_attn_decode_kernel<4, 16, 128, 8, 16, 0, 1177835067, 1>(R2dArgs, int)",240,6369293,26538.720833,0.0717,23000,33241,2992.522662
+"void (anonymous namespace)::qsa_merge_kernel<false, R2dUnchained>(unsigned int const*, int const*, int const*, int const*, int const*, int const*, int const*, int*, int*, int*, int, int, int, int, int, int, int)",470,5876971,12504.193617,0.0662,7560,42600,1866.792299
+
+-- Top 20 kernels by TotalDurationNs --
+Name,Calls,TotalDurationNs,AverageNs,Percentage,MinNs,MaxNs,StdDev
+"(anonymous namespace)::aql_copy_link(unsigned int __vector(4) const*, unsigned int __vector(4)*, unsigned long)",29481,1229656257,41710.127099,13.84,1480,112095571,738180.957042
+"void (anonymous namespace)::moe_iqr_pf_i8_kernel<r2d_iqr_dev::FormT<6u, 4u, 0u, 16u, 0u, 3u>, false>(signed char const*, float const*, (anonymous namespace)::IqrCls, (anonymous namespace)::IqrCls, (anonymous namespace)::IqrCls, (anonymous namespace)::IqrCls, int const*, int const*, unsigned short*, unsigned int const*, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int)",547,705393875,1289568.327239,7.94,630001,5758279,279433.710423
+"void (anonymous namespace)::moe_w4nl_gemv_2lpr_kernel<2u, 8u, r4dchain, true>((anonymous namespace)::Route, (anonymous namespace)::Cls, (anonymous namespace)::Cls, (anonymous namespace)::Cls, (anonymous namespace)::Cls, (anonymous namespace)::Lv)",1880,690284849,367172.792021,7.77,46200,1138801,219740.703349
+"void (anonymous namespace)::moe_iqr_kernel<r2d_iqr_dev::FormT<6u, 4u, 0u, 16u, 0u, 3u>, 2u, 2u, false, 1u, 1u, r4dchain, true>(signed char const*, float const*, (anonymous namespace)::IqrCls, (anonymous namespace)::IqrCls, (anonymous namespace)::IqrCls, (anonymous namespace)::IqrCls, int const*, int const*, unsigned short*, unsigned int const*, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int)",1880,670695545,356752.949468,7.55,73560,15634102,435502.618344
+"void (anonymous namespace)::iqr_pf_dot4_k128_kernel<r2d_iqr_dev::FormT<6u, 5u, 0u, 16u, 0u, 3u>, R2dUnchained>(r2d_iqr_dev::Ctx, signed char const*, float const*, signed char const*, unsigned short*, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int)",547,666880329,1219159.650823,7.51,512480,3846606,271033.287852
+"void r2d_attn_qsa_union_i8_kernel<3, 8, 6>(R2dArgs, R2dGateQuant)",118,515654760,4369955.593220,5.80,2571163,5855129,740820.108148
+"void r2d_gemm_i8a8_pf_dot4_128_kernel<128>(unsigned char const*, float const*, unsigned char const*, unsigned short const*, __hip_bfloat16*, int, int, int, int, int, int)",2093,505962345,241740.250836,5.70,47960,1366642,226960.389728
+"void (anonymous namespace)::moe_w4nl_pf_dot4_kernel<true>(unsigned char const*, float const*, (anonymous namespace)::MoeCls, (anonymous namespace)::MoeCls, (anonymous namespace)::MoeCls, (anonymous namespace)::MoeCls, int const*, int const*, unsigned short*, unsigned int const*, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int, (anonymous namespace)::MoeTab)",547,447543733,818178.670932,5.04,400520,10580145,439791.103180
+"void (anonymous namespace)::hcf_down_i8_64_kernel<4>(signed char const*, float const*, signed char const*, float const*, float*, long, int, int, int)",1107,270070241,243965.890696,3.04,120520,323841,30096.170365
+"void (anonymous namespace)::hcf_norm_inj_pf_i8_kernel<true>(unsigned short*, long, float const*, float, unsigned short const*, float*, signed char*, float*, unsigned short*, long, int, float, unsigned short const*, long, unsigned short const*, long)",1079,240217116,222629.393883,2.70,104920,290960,34713.772459
+"void (anonymous namespace)::hcf_upmix_i8_kernel<256, false, true, 64, 8, true>(signed char const*, float const*, signed char const*, float const*, unsigned short const*, long, float const*, float, float const*, unsigned short*, long, unsigned char*, float*, long, long, unsigned char*, float*, long, long, int, int)",1107,217809796,196756.816621,2.45,98400,9280574,274362.740691
+"void gdn_chunk_h_kernel<0, true, true>(unsigned short const*, unsigned short const*, unsigned short const*, float const*, float const*, cs_state<0>::T const*, cs_state<0>::T*, unsigned short*, unsigned short*, int const*, int const*, long, long, long, int, int, int)",420,212205049,505250.116667,2.39,215200,32888298,1584984.600930
+"void r2d_moe::gather_wide_kernel<8u, 10u, true, true>(unsigned short const*, unsigned short const*, int const*, unsigned short*, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int, unsigned short const*, unsigned short const*, unsigned int, unsigned int, int)",547,195767195,357892.495430,2.20,75360,7951122,375614.346498
+"void r2d_gemm_i8v_kernel<8, 2, 128, r4dchain>(unsigned char const*, float const*, unsigned char const*, unsigned short const*, __hip_bfloat16*, int, int, int, int, int, int, int, int, int)",6511,188918016,29015.207495,2.13,3720,150960,22169.769170
+"void (anonymous namespace)::moe_iqr_pf_i8_16_kernel<r2d_iqr_dev::FormT<6u, 4u, 0u, 16u, 0u, 3u>, false>(signed char const*, float const*, (anonymous namespace)::IqrCls, (anonymous namespace)::IqrCls, (anonymous namespace)::IqrCls, (anonymous namespace)::IqrCls, int const*, int const*, unsigned short*, unsigned int const*, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int)",547,170271121,311281.756856,1.92,53520,1133402,149370.479038
+"void (anonymous namespace)::iqr_tile_kernel<r2d_iqr_dev::FormT<6u, 5u, 0u, 16u, 0u, 3u>, 4u, 1u, r4dchain>(r2d_iqr_dev::Ctx, signed char const*, float const*, unsigned short*, unsigned int, unsigned int, unsigned int, unsigned int)",1880,126932365,67517.215426,1.43,34640,124000,20763.096811
+"void (anonymous namespace)::hcf_upmix_kernel<1, 4, 256, false, 16, true, r4dchain, 0, 0>(unsigned short const*, float const*, long, int, int, unsigned char const*, long, unsigned short const*, unsigned short const*, long, float const*, float, float const*, unsigned short*, long, unsigned char*, float*, long, long, unsigned char*, float*, long, long, int, int, int)",3808,124570406,32712.816702,1.40,21120,53240,4785.738855
+(anonymous namespace)::r4dchain_wtab_patch(rad::WtabPatch),12760,113321037,8880.959013,1.28,1320,55800,6297.874975
+"(anonymous namespace)::xp_plan(float const*, unsigned int, unsigned int, unsigned int, void** const*, int const*, int const*, rad::XpPools, unsigned long, unsigned long, rad::XpRec*, int*, rad::XpBox*, unsigned int, rad::XpStats*, int, float const*)",1833,106855373,58295.348063,1.20,12720,467241,44485.018658
+"void gdn_chunk_o_gnorm_had_i8g_kernel<1>(unsigned short const*, unsigned short const*, float const*, unsigned short const*, unsigned short const*, unsigned short const*, float const*, unsigned char*, float*, int const*, int const*, long, long, long, long, long, long, int, int, int, float, float)",420,97342787,231768.540476,1.10,117520,394641,31923.981140
+
+=== CAPTURE 4: LONG-CONTEXT ~21K QSA PATCH 09 ON (usage={"prompt_tokens": 27667, "completion_tokens": 160, "total_tokens": 27827, "prompt_tokens_details": {"cached_tokens": 0}, "completion_tokens_details": {"reasoning_tokens": 65}}) ===
+-- Target kernels (Patch 09: GQA8 decode + QSA score/select) --
+Name,Calls,TotalDurationNs,AverageNs,Percentage,MinNs,MaxNs,StdDev
+"void (anonymous namespace)::qsa_score_kernel<4, 4, r4dchain>(__hip_bfloat16 const*, __hip_bfloat16 const*, int const*, int const*, int const*, float*, int, int, int, int, int, int, int, int)",510,36703747,71968.131373,0.4116,60800,98360,5974.937595
+"void (anonymous namespace)::qsa_score_pf_kernel<4, R2dUnchained>(unsigned short const*, unsigned short const*, int const*, int const*, int const*, float*, int, int, int, int, int, int, int, int)",127,35046561,275957.173228,0.3930,58400,503441,132755.057127
+"void r2d_attn_decode_gqa8_q1_fdot2_kernel<0, true, r4dchain, 6>(R2dArgs, int, R2dGateQuant)",510,21144864,41460.517647,0.2371,38520,67280,1986.643716
+"void (anonymous namespace)::qsa_merge_kernel<false, r4dchain>(unsigned int const*, int const*, int const*, int const*, int const*, int const*, int const*, int*, int*, int*, int, int, int, int, int, int, int)",510,14855134,29127.713725,0.1666,22760,37800,1325.520210
+"void (anonymous namespace)::qsa_local_kernel<false, r4dchain>(float const*, int const*, int const*, int const*, int const*, unsigned int*, int*, int*, int, int, int, int, int, int, int)",510,8761766,17179.933333,0.0983,15360,28360,916.705989
+"void r2d_attn_decode_kernel<4, 16, 128, 8, 16, 0, 1177835067, 1>(R2dArgs, int)",260,6870002,26423.084615,0.0770,22480,46080,3366.851633
+
+-- Top 20 kernels by TotalDurationNs --
+Name,Calls,TotalDurationNs,AverageNs,Percentage,MinNs,MaxNs,StdDev
+"(anonymous namespace)::aql_copy_link(unsigned int __vector(4) const*, unsigned int __vector(4)*, unsigned long)",29531,1095515228,37097.126003,12.29,1480,31498599,248531.274738
+"void (anonymous namespace)::moe_w4nl_gemv_2lpr_kernel<2u, 8u, r4dchain, true>((anonymous namespace)::Route, (anonymous namespace)::Cls, (anonymous namespace)::Cls, (anonymous namespace)::Cls, (anonymous namespace)::Cls, (anonymous namespace)::Lv)",2040,739809804,362651.864706,8.30,42440,52231898,1171545.996460
+"void (anonymous namespace)::moe_iqr_pf_i8_kernel<r2d_iqr_dev::FormT<6u, 4u, 0u, 16u, 0u, 3u>, false>(signed char const*, float const*, (anonymous namespace)::IqrCls, (anonymous namespace)::IqrCls, (anonymous namespace)::IqrCls, (anonymous namespace)::IqrCls, int const*, int const*, unsigned short*, unsigned int const*, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int)",547,699171429,1278192.740402,7.84,618360,2182603,199003.037148
+"void (anonymous namespace)::iqr_pf_dot4_k128_kernel<r2d_iqr_dev::FormT<6u, 5u, 0u, 16u, 0u, 3u>, R2dUnchained>(r2d_iqr_dev::Ctx, signed char const*, float const*, signed char const*, unsigned short*, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int)",547,677321421,1238247.570384,7.60,502641,13114886,573281.189710
+"void (anonymous namespace)::moe_iqr_kernel<r2d_iqr_dev::FormT<6u, 4u, 0u, 16u, 0u, 3u>, 2u, 2u, false, 1u, 1u, r4dchain, true>(signed char const*, float const*, (anonymous namespace)::IqrCls, (anonymous namespace)::IqrCls, (anonymous namespace)::IqrCls, (anonymous namespace)::IqrCls, int const*, int const*, unsigned short*, unsigned int const*, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int)",2040,664582212,325775.594118,7.45,73800,8357837,254492.392088
+"void r2d_attn_qsa_union_i8_kernel<3, 8, 6>(R2dArgs, R2dGateQuant)",118,515409432,4367876.542373,5.78,2535242,5839406,745113.176388
+"void r2d_gemm_i8a8_pf_dot4_128_kernel<128>(unsigned char const*, float const*, unsigned char const*, unsigned short const*, __hip_bfloat16*, int, int, int, int, int, int)",2093,506266329,241885.489250,5.68,46880,2194552,230304.436927
+"void (anonymous namespace)::moe_w4nl_pf_dot4_kernel<true>(unsigned char const*, float const*, (anonymous namespace)::MoeCls, (anonymous namespace)::MoeCls, (anonymous namespace)::MoeCls, (anonymous namespace)::MoeCls, int const*, int const*, unsigned short*, unsigned int const*, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int, (anonymous namespace)::MoeTab)",547,436655414,798273.151737,4.90,387080,1746562,133945.688738
+"void (anonymous namespace)::hcf_down_i8_64_kernel<4>(signed char const*, float const*, signed char const*, float const*, float*, long, int, int, int)",1107,267944014,242045.179765,3.00,119760,335960,29453.270314
+"void (anonymous namespace)::hcf_norm_inj_pf_i8_kernel<true>(unsigned short*, long, float const*, float, unsigned short const*, float*, signed char*, float*, unsigned short*, long, int, float, unsigned short const*, long, unsigned short const*, long)",1079,254074947,235472.610751,2.85,112600,14196587,431558.630632
+"void r2d_gemm_i8v_kernel<8, 2, 128, r4dchain>(unsigned char const*, float const*, unsigned char const*, unsigned short const*, __hip_bfloat16*, int, int, int, int, int, int, int, int, int)",7063,229426121,32482.814810,2.57,3720,148680,21375.256475
+"void (anonymous namespace)::hcf_upmix_i8_kernel<256, false, true, 64, 8, true>(signed char const*, float const*, signed char const*, float const*, unsigned short const*, long, float const*, float, float const*, unsigned short*, long, unsigned char*, float*, long, long, unsigned char*, float*, long, long, int, int)",1107,225284925,203509.417344,2.53,98360,17286958,514488.754416
+"void r2d_moe::gather_wide_kernel<8u, 10u, true, true>(unsigned short const*, unsigned short const*, int const*, unsigned short*, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int, unsigned short const*, unsigned short const*, unsigned int, unsigned int, int)",547,189155481,345805.266910,2.12,73600,840441,188307.007220
+"void gdn_chunk_h_kernel<0, true, true>(unsigned short const*, unsigned short const*, unsigned short const*, float const*, float const*, cs_state<0>::T const*, cs_state<0>::T*, unsigned short*, unsigned short*, int const*, int const*, long, long, long, int, int, int)",420,188074960,447797.523810,2.11,215280,8799441,412776.776906
+"void (anonymous namespace)::moe_iqr_pf_i8_16_kernel<r2d_iqr_dev::FormT<6u, 4u, 0u, 16u, 0u, 3u>, false>(signed char const*, float const*, (anonymous namespace)::IqrCls, (anonymous namespace)::IqrCls, (anonymous namespace)::IqrCls, (anonymous namespace)::IqrCls, int const*, int const*, unsigned short*, unsigned int const*, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int)",547,170135977,311034.692870,1.91,54080,1001641,146724.875385
+"void (anonymous namespace)::iqr_tile_kernel<r2d_iqr_dev::FormT<6u, 5u, 0u, 16u, 0u, 3u>, 4u, 1u, r4dchain>(r2d_iqr_dev::Ctx, signed char const*, float const*, unsigned short*, unsigned int, unsigned int, unsigned int, unsigned int)",2040,136251592,66789.996078,1.53,34160,117160,20738.663716
+"void (anonymous namespace)::hcf_upmix_kernel<1, 4, 256, false, 16, true, r4dchain, 0, 0>(unsigned short const*, float const*, long, int, int, unsigned char const*, long, unsigned short const*, unsigned short const*, long, float const*, float, float const*, unsigned short*, long, unsigned char*, float*, long, long, unsigned char*, float*, long, long, int, int, int)",4132,134297870,32501.904647,1.51,20640,51360,4622.706519
+(anonymous namespace)::r4dchain_wtab_patch(rad::WtabPatch),13575,122256296,9005.988656,1.37,1320,47840,6227.225224
+"(anonymous namespace)::xp_plan(float const*, unsigned int, unsigned int, unsigned int, void** const*, int const*, int const*, rad::XpPools, unsigned long, unsigned long, rad::XpRec*, int*, rad::XpBox*, unsigned int, rad::XpStats*, int, float const*)",1989,115162027,57899.460533,1.29,12920,641681,47343.987727
+"void gdn_chunk_o_gnorm_had_i8g_kernel<1>(unsigned short const*, unsigned short const*, float const*, unsigned short const*, unsigned short const*, unsigned short const*, float const*, unsigned char*, float*, int const*, int const*, long, long, long, long, long, long, int, int, int, float, float)",420,96649587,230118.064286,1.08,116560,347960,31906.982011
+
+=== MICROBENCHMARK: r2d_selftest --perfqsa (Patch 09 qsa_score_mx_kernel vs scalar) ===
+-- CTX=65536 M=8 RADIANCE_R2D_QSA_SCORE_MX=0 --
+qsa indexer at ctx=65536 (16384 of 50000 blocks live), M=8, heads=4 n=128 topk=512, 50 launches
+  qsa_score_bf16 scalar form         37.44 us    112.0 GB/s
+  qsa_score_bf16 matrix form         24.38 us    172.1 GB/s
+  forms agree to rel_l2 3.960e-08, max rel 2.239e-06, 0 -inf mismatches
+  qsa_score_bf16 (pages scattered)     37.17 us    112.8 GB/s
+  qsa_score_bf16 (pages in order)     37.28 us    112.5 GB/s
+  qsa_select_i32 (single-workgroup form)     23.79 us     44.1 GB/s
+  qsa_select_i32                     23.73 us     44.2 GB/s
+
+-- CTX=65536 M=8 RADIANCE_R2D_QSA_SCORE_MX=1 --
+qsa indexer at ctx=65536 (16384 of 50000 blocks live), M=8, heads=4 n=128 topk=512, 50 launches
+  qsa_score_bf16 scalar form         38.02 us    110.3 GB/s
+  qsa_score_bf16 matrix form         23.74 us    176.6 GB/s
+  forms agree to rel_l2 3.960e-08, max rel 2.239e-06, 0 -inf mismatches
+  qsa_score_bf16 (pages scattered)     24.38 us    172.0 GB/s
+  qsa_score_bf16 (pages in order)     24.38 us    172.0 GB/s
+  qsa_select_i32 (single-workgroup form)     23.75 us     44.2 GB/s
+  qsa_select_i32                     23.66 us     44.3 GB/s
+
+-- CTX=131072 M=8 RADIANCE_R2D_QSA_SCORE_MX=0 --
+qsa indexer at ctx=131072 (32768 of 50000 blocks live), M=8, heads=4 n=128 topk=512, 50 launches
+  qsa_score_bf16 scalar form         67.68 us    123.9 GB/s
+  qsa_score_bf16 matrix form         30.29 us    276.9 GB/s
+  forms agree to rel_l2 3.959e-08, max rel 2.239e-06, 0 -inf mismatches
+  qsa_score_bf16 (pages scattered)     70.58 us    118.9 GB/s
+  qsa_score_bf16 (pages in order)     68.22 us    123.0 GB/s
+  qsa_select_i32 (single-workgroup form)     31.76 us     66.0 GB/s
+  qsa_select_i32                     37.09 us     56.5 GB/s
+
+-- CTX=131072 M=8 RADIANCE_R2D_QSA_SCORE_MX=1 --
+qsa indexer at ctx=131072 (32768 of 50000 blocks live), M=8, heads=4 n=128 topk=512, 50 launches
+  qsa_score_bf16 scalar form         68.84 us    121.9 GB/s
+  qsa_score_bf16 matrix form         30.95 us    271.0 GB/s
+  forms agree to rel_l2 3.959e-08, max rel 2.239e-06, 0 -inf mismatches
+  qsa_score_bf16 (pages scattered)     30.65 us    273.7 GB/s
+  qsa_score_bf16 (pages in order)     29.79 us    281.6 GB/s
+  qsa_select_i32 (single-workgroup form)     31.51 us     66.6 GB/s
+  qsa_select_i32                     32.71 us     64.1 GB/s
+
+-- CTX=200000 M=8 RADIANCE_R2D_QSA_SCORE_MX=0 --
+qsa indexer at ctx=200000 (50000 of 50000 blocks live), M=8, heads=4 n=128 topk=512, 50 launches
+  qsa_score_bf16 scalar form         98.81 us    129.5 GB/s
+  qsa_score_bf16 matrix form         36.72 us    348.6 GB/s
+  forms agree to rel_l2 3.960e-08, max rel 2.239e-06, 0 -inf mismatches
+  qsa_score_bf16 (pages scattered)     98.70 us    129.7 GB/s
+  qsa_score_bf16 (pages in order)    100.16 us    127.8 GB/s
+  qsa_select_i32 (single-workgroup form)     47.67 us     67.1 GB/s
+  qsa_select_i32                     45.02 us     71.1 GB/s
+
+-- CTX=200000 M=8 RADIANCE_R2D_QSA_SCORE_MX=1 --
+qsa indexer at ctx=200000 (50000 of 50000 blocks live), M=8, heads=4 n=128 topk=512, 50 launches
+  qsa_score_bf16 scalar form         99.05 us    129.2 GB/s
+  qsa_score_bf16 matrix form         36.55 us    350.2 GB/s
+  forms agree to rel_l2 3.960e-08, max rel 2.239e-06, 0 -inf mismatches
+  qsa_score_bf16 (pages scattered)     37.21 us    344.0 GB/s
+  qsa_score_bf16 (pages in order)     36.99 us    346.0 GB/s
+  qsa_select_i32 (single-workgroup form)     46.96 us     68.1 GB/s
+  qsa_select_i32                     45.31 us     70.6 GB/s

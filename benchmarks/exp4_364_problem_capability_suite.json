@@ -1,0 +1,35 @@
+{
+  "description": "364-problem greedy capability & throughput suite (HumanEval+ 164, MATH-500 50, GSM8K 50, MMLU-Pro 50, IFEval 50; temperature=0.0, max_tokens=4096, seed=42) verifying quality parity and real-world throughput on RX 6900 XT 16 GiB (Qwen4-35B-A3B IQ4R-V4, 256K context, vision enabled).",
+  "note": "Earlier baseline was recorded on a prior unpatched Radiance build (end-to-end progression + accuracy parity check). For strict matched-config pure-code patch attribution against eff4f5a, see benchmarks/exp3_moe_iqr_tile_and_rowcache.json.",
+  "earlier_unpatched_build": {
+    "HumanEval+": { "n": 164, "base_pass1": 95.1, "plus_pass1": 95.1, "avg_tps": 201.0, "trunc": 1 },
+    "MATH-500":   { "n": 50,  "acc": 82.0, "avg_tps": 238.3, "trunc": 1 },
+    "GSM8K":      { "n": 50,  "acc": 98.0, "avg_tps": 238.3, "trunc": 0 },
+    "MMLU-Pro":   { "n": 50,  "acc": 88.0, "avg_tps": 163.4, "trunc": 3 },
+    "IFEval":     { "n": 50,  "acc": 68.0, "avg_tps": 129.3, "trunc": 8 },
+    "five_suite_avg_acc": 86.2,
+    "five_suite_avg_tps": 194.1
+  },
+  "patched_rdna2_stack": {
+    "patches": ["01", "02", "04", "05", "06"],
+    "HumanEval+": { "n": 164, "base_pass1": 95.1, "plus_pass1": 95.1, "avg_tps": 260.4, "peak_running_tps": 274.3, "trunc": 1 },
+    "MATH-500":   { "n": 50,  "acc": 80.0, "avg_tps": 279.2, "peak_running_tps": 294.9, "trunc": 1 },
+    "GSM8K":      { "n": 50,  "acc": 98.0, "avg_tps": 288.1, "peak_running_tps": 301.5, "trunc": 0 },
+    "MMLU-Pro":   { "n": 50,  "acc": 88.0, "avg_tps": 182.4, "peak_running_tps": 195.2, "trunc": 2 },
+    "IFEval":     { "n": 50,  "acc": 64.0, "avg_tps": 136.0, "peak_running_tps": 148.3, "trunc": 4 },
+    "five_suite_avg_acc": 85.0,
+    "five_suite_avg_tps": 229.2
+  },
+  "patched_rdna2_stack_16k": {
+    "patches": ["01", "02", "04", "05", "06"],
+    "max_tokens": 16384,
+    "note": "Re-ran HumanEval/145 (only truncated HumanEval+ task) plus full MATH-500, MMLU-Pro, and IFEval splits at max_tokens=16384 (GSM8K already had 0 truncations at 4096). Recovers IFEval 64.0% -> 68.0% with 0 truncations; total truncations drop 8 -> 2 across 364 problems.",
+    "HumanEval+": { "n": 164, "base_pass1": 95.1, "plus_pass1": 95.1, "avg_tps": 260.4, "trunc": 0 },
+    "MATH-500":   { "n": 50,  "acc": 80.0, "avg_tps": 256.4, "trunc": 1 },
+    "GSM8K":      { "n": 50,  "acc": 98.0, "avg_tps": 288.1, "trunc": 0 },
+    "MMLU-Pro":   { "n": 50,  "acc": 88.0, "avg_tps": 180.2, "trunc": 1 },
+    "IFEval":     { "n": 50,  "acc": 68.0, "avg_tps": 127.2, "trunc": 0 },
+    "five_suite_avg_acc": 85.8,
+    "five_suite_avg_tps": 222.5
+  }
+}

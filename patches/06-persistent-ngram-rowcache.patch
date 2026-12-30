@@ -1,0 +1,160 @@
+diff --git a/libavx/avx_ngram.cpp b/libavx/avx_ngram.cpp
+index 161e4e7..b2a20f3 100644
+--- a/libavx/avx_ngram.cpp
++++ b/libavx/avx_ngram.cpp
+@@ -380,6 +380,120 @@ T* anon_array(size_t count) {
+     return p == MAP_FAILED ? nullptr : static_cast<T*>(p);
+ }
+ 
++struct NgcHdr {
++    char     magic[8];
++    uint64_t file_size;
++    int64_t  file_mtime;
++    int64_t  row_bytes;
++    uint64_t count;
++};
++
++static uint64_t ngram_cache_max_rows() {
++    const char* s = std::getenv("RADIANCE_NGRAM_CACHE_MAX");
++    if (s && *s) {
++        const long long v = std::atoll(s);
++        if (v > 0 && (uint64_t)v <= RowCache::kRows) return (uint64_t)v;
++    }
++    return 524288ull; /* 512K rows (~88 MiB on disk at 160 B/row) */
++}
++
++static void ngram_cache_load(uint64_t file_size, int64_t file_mtime, RowCache& rc) {
++    const char* path = std::getenv("RADIANCE_NGRAM_CACHE");
++    if (!path || !*path || file_size == 0 || rc.n <= 0) return;
++    std::FILE* f = std::fopen(path, "rb");
++    if (!f) return;
++    NgcHdr h{};
++    if (std::fread(&h, sizeof h, 1, f) != 1 || std::memcmp(h.magic, "RADNGC01", 8) != 0 ||
++        h.file_size != file_size || h.file_mtime != file_mtime || h.row_bytes != rc.n ||
++        h.count > RowCache::kRows) {
++        std::fclose(f);
++        std::fprintf(stderr, "libavx: ngram cache %s ignored (header/model mismatch)\n", path);
++        return;
++    }
++    const size_t rec_sz = sizeof(uint64_t) + (size_t)rc.n;
++    const size_t chunk  = 4096;
++    std::vector<uint8_t> buf(chunk * rec_sz);
++    uint64_t loaded = 0, rem = h.count;
++    while (rem > 0) {
++        const size_t want = rem < chunk ? (size_t)rem : chunk;
++        if (std::fread(buf.data(), rec_sz, want, f) != want) break;
++        for (size_t i = 0; i < want; ++i) {
++            const uint8_t* p = buf.data() + i * rec_sz;
++            uint64_t key = 0;
++            std::memcpy(&key, p, sizeof key);
++            if (key + (uint64_t)rc.n > file_size) continue;
++            const uint64_t s0 = (RowCache::mix(key) & rc.set_mask) * RowCache::kWays;
++            bool dup = false;
++            int64_t slot = -1;
++            for (int w = 0; w < RowCache::kWays; ++w) {
++                const uint64_t x = rc.word[s0 + w].load(std::memory_order_relaxed);
++                if (x == RowCache::EMPTY) { if (slot < 0) slot = (int64_t)(s0 + w); }
++                else if ((x >> 10) == key) { dup = true; break; }
++            }
++            if (dup || slot < 0) continue;
++            std::memcpy(rc.data + (size_t)slot * (size_t)rc.n, p + sizeof key, (size_t)rc.n);
++            rc.ref[slot].store(0, std::memory_order_relaxed);
++            rc.word[slot].store(RowCache::ready(key), std::memory_order_release);
++            ++loaded;
++        }
++        rem -= want;
++    }
++    std::fclose(f);
++    std::fprintf(stderr, "libavx: ngram cache loaded %llu rows (%.1f MiB) from %s\n",
++                 (unsigned long long)loaded, (double)(loaded * rec_sz) / (1024.0 * 1024.0), path);
++}
++
++static void ngram_cache_save(uint64_t file_size, int64_t file_mtime, const RowCache& rc) {
++    const char* path = std::getenv("RADIANCE_NGRAM_CACHE");
++    if (!path || !*path || file_size == 0 || rc.n <= 0 || !rc.word || !rc.data) return;
++    const uint64_t cap = ngram_cache_max_rows();
++    std::vector<uint64_t> slots;
++    slots.reserve(std::min<uint64_t>(cap, 65536ull));
++    for (int pass = 0; pass < 2 && slots.size() < cap; ++pass) {
++        for (uint64_t s = 0; s < RowCache::kRows && slots.size() < cap; ++s) {
++            const uint64_t x = rc.word[s].load(std::memory_order_acquire);
++            if ((x & 3u) != RowCache::READY) continue;
++            const bool hot = rc.ref[s].load(std::memory_order_relaxed) != 0;
++            if ((pass == 0) == hot) slots.push_back(s);
++        }
++    }
++    if (slots.empty()) return;
++    const std::string tmp = std::string(path) + ".tmp." + std::to_string((long long)::getpid());
++    std::FILE* f = std::fopen(tmp.c_str(), "wb");
++    if (!f) return;
++    NgcHdr h{};
++    std::memcpy(h.magic, "RADNGC01", 8);
++    h.file_size  = file_size;
++    h.file_mtime = file_mtime;
++    h.row_bytes  = rc.n;
++    h.count      = (uint64_t)slots.size();
++    bool ok = std::fwrite(&h, sizeof h, 1, f) == 1;
++    const size_t rec_sz = sizeof(uint64_t) + (size_t)rc.n;
++    const size_t chunk  = 4096;
++    std::vector<uint8_t> buf(chunk * rec_sz);
++    size_t idx = 0;
++    while (ok && idx < slots.size()) {
++        const size_t n = std::min(chunk, slots.size() - idx);
++        for (size_t i = 0; i < n; ++i) {
++            const uint64_t s = slots[idx + i];
++            const uint64_t key = rc.word[s].load(std::memory_order_relaxed) >> 10;
++            uint8_t* p = buf.data() + i * rec_sz;
++            std::memcpy(p, &key, sizeof key);
++            std::memcpy(p + sizeof key, rc.data + (size_t)s * (size_t)rc.n, (size_t)rc.n);
++        }
++        ok = std::fwrite(buf.data(), rec_sz, n, f) == n;
++        idx += n;
++    }
++    if (std::fclose(f) != 0) ok = false;
++    if (ok && ::rename(tmp.c_str(), path) == 0) {
++        std::fprintf(stderr, "libavx: ngram cache saved %llu rows (%.1f MiB) to %s\n",
++                     (unsigned long long)slots.size(),
++                     (double)(slots.size() * rec_sz) / (1024.0 * 1024.0), path);
++    } else {
++        ::unlink(tmp.c_str());
++    }
++}
++
+ /* One underlying open file (keyed by dev/ino) shared across ranks and concurrent engines using the
+  * same container. Holds its single O_DIRECT descriptor and per-row-width RowCache(s); closed and
+  * unmapped synchronously when the last instance using it finishes. */
+@@ -387,6 +501,8 @@ struct OpenFile {
+     FileKey                               key{};
+     int                                   fd = -1;
+     long long                             align = 0;
++    uint64_t                              file_size = 0;
++    int64_t                               file_mtime = 0;
+     std::atomic<bool>                     cancelled{false};
+     int                                   inst_refs = 0;
+     bool                                  pinned_legacy = false;
+@@ -394,6 +510,8 @@ struct OpenFile {
+     std::vector<std::shared_ptr<RowCache>> caches;
+ 
+     ~OpenFile() {
++        for (const auto& c : caches)
++            if (c) ngram_cache_save(file_size, file_mtime, *c);
+         caches.clear();
+         if (fd >= 0) ::close(fd);
+     }
+@@ -410,6 +528,7 @@ struct OpenFile {
+         c->hand     = anon_array<std::atomic<uint8_t>>(RowCache::kRows / RowCache::kWays);
+         c->data     = anon_array<uint8_t>(RowCache::kRows * (size_t)n);
+         if (!c->word || !c->ref || !c->hand || !c->data) return nullptr;
++        ngram_cache_load(file_size, file_mtime, *c);
+         caches.push_back(c);
+         return c;
+     }
+@@ -565,6 +684,8 @@ std::unique_ptr<TableFile> resolve_table_file(const uint8_t* p, long long n, boo
+     of->key = key;
+     of->fd = fd;
+     of->align = align;
++    of->file_size = have_key && fst.st_size > 0 ? (uint64_t)fst.st_size : 0ull;
++    of->file_mtime = have_key ? (int64_t)fst.st_mtime : 0ll;
+     of->inst_refs = for_inst ? 1 : 0;
+     of->pinned_legacy = !for_inst;
+     if (have_key) g_open_files[key] = of;

@@ -1,0 +1,120 @@
+diff --git a/libgfx1030/r2d_moe_gemv.hip b/libgfx1030/r2d_moe_gemv.hip
+index 7f645d2..f25f53e 100644
+--- a/libgfx1030/r2d_moe_gemv.hip
++++ b/libgfx1030/r2d_moe_gemv.hip
+@@ -24,6 +24,7 @@
+ 
+ #include <hip/hip_runtime.h>
+ #include <cstdint>
++#include <cstdlib>
+ #include <cstring>
+ 
+ namespace {
+@@ -572,19 +573,28 @@ __device__ __forceinline__ void i8a8_gemv_body(const Route& R, const Cls& c0, co
+ }
+ 
+ using w4_v4u32 = uint32_t __attribute__((ext_vector_type(4)));
++template <bool NT = true>
+ __device__ __forceinline__ w4_v4u32 w4_nt_u4(r2d_gptr_t<uint8_t> p) {
+-    return __builtin_nontemporal_load((const w4_v4u32 R2D_GADDR*)p);
++    if constexpr (NT) return __builtin_nontemporal_load((const w4_v4u32 R2D_GADDR*)p);
++    else return *(const w4_v4u32 R2D_GADDR*)p;
+ }
++template <bool NT = true>
++__device__ __forceinline__ uint32_t w4_ld_u32(r2d_gptr_t<uint8_t> p) {
++    if constexpr (NT) return __builtin_nontemporal_load((r2d_gptr_t<uint32_t>)p);
++    else return *(r2d_gptr_t<uint32_t>)p;
++}
++template <bool NT = true>
+ __device__ __forceinline__ uint8_t w4_nt_u8(r2d_gptr_t<uint8_t> p) {
+-    return __builtin_nontemporal_load(p);
++    if constexpr (NT) return __builtin_nontemporal_load(p);
++    else return *p;
+ }
+ 
+ /* 2-lanes-per-row w4nl GEMV for K <= 512 (covers 100% of Qwen3.8-Flash-Next trunk & MTP down):
+  * lane = (row << 1) | half, where half 0 holds K[0..63] (scale group 0) and half 1 holds
+- * K[64..127] (scale group 1). Each lane issues only 2 global_load_dwordx4 slc weight loads and
+- * 1 global_load_ubyte slc scale load per 128-K block; activations are pre-converted to f16 in
++ * K[64..127] (scale group 1). Each lane issues only 2 global_load_dwordx4 weight loads and
++ * 1 global_load_ubyte scale load per 128-K block; activations are pre-converted to f16 in
+  * dynamic LDS once per block so the compute loop has zero v_cvt and coalesced ds_read_b128. */
+-template <uint32_t ROWS, uint32_t WAVES>
++template <uint32_t ROWS, uint32_t WAVES, bool NT = true>
+ __device__ __forceinline__ void w4nl_gemv_2lpr_body(
+     const Route& R, const Cls& c0, const Cls& c1, const Cls& c2, const Cls& c3, const Lv& lv) {
+     const uint32_t tid = threadIdx.x, lane = tid & (kWave - 1u);
+@@ -685,13 +695,13 @@ __device__ __forceinline__ void w4nl_gemv_2lpr_body(
+     auto load_kb = [&](uint32_t kb, w4_v4u32& w0, w4_v4u32& w1, uint8_t& sc) {
+         r2d_gptr_t<uint8_t> p = row_w + (size_t)kb * 64u;
+         if (w_al16) {
+-            w0 = w4_nt_u4(p);
+-            w1 = w4_nt_u4(p + 16u);
++            w0 = w4_nt_u4<NT>(p);
++            w1 = w4_nt_u4<NT>(p + 16u);
+         } else {
+-            w0 = { w4_nt_u32(p),       w4_nt_u32(p + 4u),  w4_nt_u32(p + 8u),  w4_nt_u32(p + 12u) };
+-            w1 = { w4_nt_u32(p + 16u), w4_nt_u32(p + 20u), w4_nt_u32(p + 24u), w4_nt_u32(p + 28u) };
++            w0 = { w4_ld_u32<NT>(p),       w4_ld_u32<NT>(p + 4u),  w4_ld_u32<NT>(p + 8u),  w4_ld_u32<NT>(p + 12u) };
++            w1 = { w4_ld_u32<NT>(p + 16u), w4_ld_u32<NT>(p + 20u), w4_ld_u32<NT>(p + 24u), w4_ld_u32<NT>(p + 28u) };
+         }
+-        sc = w4_nt_u8(row_s + (size_t)kb * 2u);
++        sc = w4_nt_u8<NT>(row_s + (size_t)kb * 2u);
+     };
+     auto dot_r1 = [&](const w4_v4u32& w0, const w4_v4u32& w1, uint8_t sc, uint32_t kb, float& acc0) {
+         const float ws = r2d_fp8::e4m3(sc) * 8.0f;
+@@ -804,12 +814,12 @@ __device__ __forceinline__ void w4nl_gemv_2lpr_body(
+         if (r < cnt) R.Y[(size_t)(y + r) * R.y_ld + n0 + row] = r2d::f32_to_bf16(acc[r]);
+ }
+ 
+-template <uint32_t ROWS, uint32_t WAVES, class CH>
++template <uint32_t ROWS, uint32_t WAVES, class CH, bool NT = true>
+ __global__ __launch_bounds__(WAVES * kWave)
+ void moe_w4nl_gemv_2lpr_kernel(
+     Route R, Cls c0, Cls c1, Cls c2, Cls c3, Lv lv) {
+     if (CH::on) r2d_chain_wait();
+-    w4nl_gemv_2lpr_body<ROWS, WAVES>(R, c0, c1, c2, c3, lv);
++    w4nl_gemv_2lpr_body<ROWS, WAVES, NT>(R, c0, c1, c2, c3, lv);
+     if (CH::on) r2d_chain_done();
+ }
+ 
+@@ -975,24 +985,31 @@ int r2d_moe_w4nl_gemv(const RadArgs* a, RadStream stream, bool chain, int ncls)
+     for (int q = 0; q < ncls && use_2lpr; ++q)
+         use_2lpr = ((cl[q].w_ld & 15u) == 0u) && ((cl[q].w_s0 & 15u) == 0u);
+     if (use_2lpr) {
++        static const bool cached_down = [] {
++            const char* s = std::getenv("RADIANCE_R2D_CACHED_MOE_DOWN");
++            return s && s[0] == '1';
++        }();
+         const size_t smem_row2 = (size_t)max_k * sizeof(_Float16) + (size_t)(max_k / 128u) * sizeof(float);
+         int rc = RAD_OK;
++#define W4_EMIT_2LPR(ROWS_, WAVES_, GR_, BL_, SM_)                                             \
++        (cached_down                                                                           \
++            ? (chain ? R2D_EMIT(stream, (moe_w4nl_gemv_2lpr_kernel<ROWS_, WAVES_, r4dchain, false>), GR_, BL_, SM_, R, cl[0], cl[1], cl[2], cl[3], lv) \
++                     : R2D_EMIT(stream, (moe_w4nl_gemv_2lpr_kernel<ROWS_, WAVES_, R2dUnchained, false>), GR_, BL_, SM_, R, cl[0], cl[1], cl[2], cl[3], lv)) \
++            : (chain ? R2D_EMIT(stream, (moe_w4nl_gemv_2lpr_kernel<ROWS_, WAVES_, r4dchain, true>), GR_, BL_, SM_, R, cl[0], cl[1], cl[2], cl[3], lv) \
++                     : R2D_EMIT(stream, (moe_w4nl_gemv_2lpr_kernel<ROWS_, WAVES_, R2dUnchained, true>), GR_, BL_, SM_, R, cl[0], cl[1], cl[2], cl[3], lv)))
+         if (R.T <= 5u * R.top_k || (R.N <= 1024u && R.T <= 16u * R.top_k)) {
+             if (R.N <= 1024u) {
+                 const dim3 g4((unsigned)((R.N + 63u) / 64u), (unsigned)R.T), b4(4u * kWave);
+-                rc = chain ? R2D_EMIT(stream, (moe_w4nl_gemv_2lpr_kernel<1u, 4u, r4dchain>), g4, b4, smem_row2, R, cl[0], cl[1], cl[2], cl[3], lv)
+-                           : R2D_EMIT(stream, (moe_w4nl_gemv_2lpr_kernel<1u, 4u, R2dUnchained>), g4, b4, smem_row2, R, cl[0], cl[1], cl[2], cl[3], lv);
++                rc = W4_EMIT_2LPR(1u, 4u, g4, b4, smem_row2);
+             } else {
+-                rc = chain ? R2D_EMIT(stream, (moe_w4nl_gemv_2lpr_kernel<1u, kWaves, r4dchain>), grid, block, smem_row2, R, cl[0], cl[1], cl[2], cl[3], lv)
+-                           : R2D_EMIT(stream, (moe_w4nl_gemv_2lpr_kernel<1u, kWaves, R2dUnchained>), grid, block, smem_row2, R, cl[0], cl[1], cl[2], cl[3], lv);
++                rc = W4_EMIT_2LPR(1u, kWaves, grid, block, smem_row2);
+             }
+         } else if (R.T <= 16u * R.top_k) {
+-            rc = chain ? R2D_EMIT(stream, (moe_w4nl_gemv_2lpr_kernel<2u, kWaves, r4dchain>), grid, block, 2u * smem_row2, R, cl[0], cl[1], cl[2], cl[3], lv)
+-                       : R2D_EMIT(stream, (moe_w4nl_gemv_2lpr_kernel<2u, kWaves, R2dUnchained>), grid, block, 2u * smem_row2, R, cl[0], cl[1], cl[2], cl[3], lv);
++            rc = W4_EMIT_2LPR(2u, kWaves, grid, block, 2u * smem_row2);
+         } else {
+-            rc = chain ? R2D_EMIT(stream, (moe_w4nl_gemv_2lpr_kernel<kRows, kWaves, r4dchain>), grid, block, kRows * smem_row2, R, cl[0], cl[1], cl[2], cl[3], lv)
+-                       : R2D_EMIT(stream, (moe_w4nl_gemv_2lpr_kernel<kRows, kWaves, R2dUnchained>), grid, block, kRows * smem_row2, R, cl[0], cl[1], cl[2], cl[3], lv);
++            rc = W4_EMIT_2LPR(kRows, kWaves, grid, block, kRows * smem_row2);
+         }
++#undef W4_EMIT_2LPR
+         if (rc != RAD_OK) return rc;
+         return hipGetLastError() == hipSuccess ? RAD_OK : R2D_NO(RAD_E_DEVICE);
+     }

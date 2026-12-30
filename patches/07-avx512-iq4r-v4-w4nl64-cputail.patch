@@ -1,0 +1,751 @@
+diff --git a/arch/common/rad_block_moe_q.h b/arch/common/rad_block_moe_q.h
+index 0519e51..381778b 100644
+--- a/arch/common/rad_block_moe_q.h
++++ b/arch/common/rad_block_moe_q.h
+@@ -1832,14 +1832,14 @@ inline int MoeQ::declare(RadBuilder* b, Names& nm, const Geom& geom, int l,
+         return (i == 0 ? a8 : (a8 && !down_codebook_fp8)) ? kMoeFmts[f].served8
+                                                           : kMoeFmts[f].served;
+     };
+-    /* Only plain rotated int8 (fmt == 10) for BOTH gate_up and down is served by the CPU tail;
+-     * IQR trellis (fmt == 11) also uses served8 = "i8a8h" and must never bind to CPU tail.
+-     * The decision is per cohort, not per exemplar: a family (fam_i8) lets one cohort stand for
+-     * another, so a layer mixing fmt 10 with a trellis or a W4 form would otherwise bind the
+-     * tail to experts it cannot serve. */
++    /* Plain rotated int8 (fmt == 10), IQR trellis (fmt == 11), and w4nl64a8i8h (fmt == 5) can be
++     * served by the CPU tail (cputail.cpp inspects each expert's stored dtype/layout_tag). */
+     ct_ok = a8;
+-    for (const Cohort& co : cohorts)
+-        if (co.s[0].f != 10 || co.s[1].f != 10) ct_ok = false;
++    for (const Cohort& co : cohorts) {
++        const int f0 = co.s[0].f, f1 = co.s[1].f;
++        if ((f0 != 10 && f0 != 11 && f0 != 5) || (f1 != 10 && f1 != 11 && f1 != 5))
++            ct_ok = false;
++    }
+     /* This class's slice of each expert: gate and up rows [lo, hi), down columns [lo, hi), scale
+      * planes the same in their own units. */
+     auto span = [&](rad_weight h, int q, int64_t unit, int64_t s, int64_t co_w = 0) -> int {
+@@ -3005,7 +3005,7 @@ inline int MoeQ::declare(RadBuilder* b, Names& nm, const Geom& geom, int l,
+ 
+     /* The CPU tail's view of the layer, by place. Its post permutes `sorted`, so a gather that
+      * reads the scatter's inverse is not served. */
+-    ct_ok = ct_ok && ncls == 2 && prot.empty() && !act_bf16() && !gu_trellis && n_reg > 0 &&
++    ct_ok = ct_ok && ncls == 2 && prot.empty() && !act_bf16() && n_reg > 0 &&
+             !gather_inv && !op_gu_bias && !op_dn_bias && c.swiglu_alpha == 0.0 &&
+             ct_wq[0] % RAD_SCALE_GROUP == 0 && ct_wq[1] % RAD_SCALE_GROUP == 0;
+     if (ct_ok) {
+diff --git a/core/runtime/cputail.cpp b/core/runtime/cputail.cpp
+index 603e50c..bf3f214 100644
+--- a/core/runtime/cputail.cpp
++++ b/core/runtime/cputail.cpp
+@@ -122,6 +122,68 @@ bool ct_wait(const volatile void* line, Done done, Idle idle, const std::atomic<
+ 
+ inline float bfr(float f) { return rad_bf16_to_f32(rad_f32_to_bf16(f)); }
+ 
++/* Self-contained mirror of r2d_iqr.h for kTrellisMad weights stored in the pinned host pool. */
++constexpr uint32_t kIqrW = 0x40000000u;
++constexpr uint32_t kIqrS = 0x50000000u;
++constexpr uint32_t kIqrWordMask = 0x0FFFFFFFu;
++constexpr uint32_t kIqrTrellisMad = 6u;
++constexpr uint32_t kIqrScaleBf16 = 0u;
++constexpr uint32_t kIqrScaleRowF32 = 3u;
++/* Sentinel in CtLayer::iqr_gu / iqr_dn for r4d.moew4nh64 (w4nl64a8i8h). */
++constexpr uint32_t kFormW4nl64 = 0x80000001u;
++
++/* Precomputed E4M3 * (kW4G64Scale / 8) = E4M3 * 2^-16 for w4nl64a8i8h. */
++const float* w4nl64_e4m3_lut() {
++    static const struct Lut {
++        float v[256];
++        Lut() {
++            for (int i = 0; i < 256; ++i) v[i] = rad_fp8e4m3_to_f32((uint8_t)i) * 0x1p-16f;
++        }
++    } lut;
++    return lut.v;
++}
++
++struct IqrForm {
++    uint32_t kind, bits, lv, L, lrb, scale, lrun, rot;
++};
++inline IqrForm iqr_form(uint32_t w) {
++    return { w & 15u, (w >> 4) & 31u, (w >> 9) & 7u, (w >> 12) & 31u,
++             (w >> 17) & 7u, (w >> 20) & 3u, (w >> 22) & 15u, (w >> 26) & 1u };
++}
++inline bool iqr_supported(uint32_t w) {
++    const IqrForm f = iqr_form(w);
++    return f.kind == kIqrTrellisMad && f.bits >= 2 && f.bits <= 7 && f.lv == 0 &&
++           f.L > f.bits && f.L <= 16 && f.lrb == 0 &&
++           (f.scale == kIqrScaleRowF32 || f.scale == kIqrScaleBf16) && f.lrun >= 4;
++}
++inline int64_t iqr_align256(int64_t b) { return (int64_t)(((uint64_t)b + 255ULL) & ~255ULL); }
++inline int64_t iqr_unit_bytes(const IqrForm& f) { return 256LL * (int64_t)f.bits; }
++inline int64_t iqr_codes_bytes(const IqrForm& f, int64_t N, int64_t K) {
++    return (N / 16) * (K / 128) * iqr_unit_bytes(f);
++}
++inline int64_t iqr_aux_off(const IqrForm& f, int64_t N, int64_t K) {
++    return iqr_align256(iqr_codes_bytes(f, N, K) + 16);
++}
++inline int64_t iqr_weight_bytes(const IqrForm& f, int64_t N, int64_t K) {
++    return iqr_aux_off(f, N, K) + iqr_align256(8 + 16);
++}
++inline int64_t iqr_cf_off(int64_t N) { return iqr_align256(N * 4); }
++inline int64_t iqr_scale_bytes(const IqrForm& f, int64_t N, int64_t K) {
++    if (f.scale == kIqrScaleRowF32) return iqr_cf_off(N) + iqr_align256((K / 128) * 4);
++    return iqr_align256(N * (K / 128) * 2);
++}
++
++inline unsigned __int128 iqr_read_u128(const uint8_t* p, int bit_off, int nbits) {
++    const uint8_t* q = p + (bit_off >> 3);
++    const int sh = bit_off & 7;
++    uint64_t lo = 0, hi = 0;
++    std::memcpy(&lo, q, 8);
++    if (sh + nbits > 64) std::memcpy(&hi, q + 8, 8);
++    unsigned __int128 v = (unsigned __int128)lo | ((unsigned __int128)hi << 64);
++    v >>= sh;
++    return nbits >= 128 ? v : (v & (((unsigned __int128)1 << nbits) - 1));
++}
++
+ void fwht128(float* v) {
+     for (int h = 1; h < 128; h <<= 1)
+         for (int i = 0; i < 128; i += 2 * h)
+@@ -137,9 +199,11 @@ void fwht128(float* v) {
+  * negation overflow when a < 0 and w == -128 (clamp=full). */
+ __attribute__((target("avx512f,avx512bw,avx512vnni"))) void prep_row(const int8_t* q, int n,
+                                                                      int8_t* dst_q,
+-                                                                     int32_t* bias) {
++                                                                     int32_t* bias,
++                                                                     int32_t* sum126) {
+     const __m512i z = _mm512_setzero_si512();
+     const __m512i c128 = _mm512_set1_epi8((char)0x80);
++    const __m512i c1 = _mm512_set1_epi8(1);
+     for (int i = 0; i < n; i += 128) {
+         const __m512i a0 = _mm512_loadu_si512((const void*)(q + i));
+         const __m512i a1 = _mm512_loadu_si512((const void*)(q + i + 64));
+@@ -148,6 +212,213 @@ __attribute__((target("avx512f,avx512bw,avx512vnni"))) void prep_row(const int8_
+         __m512i bsum = _mm512_dpbusd_epi32(z, c128, a0);
+         bsum = _mm512_dpbusd_epi32(bsum, c128, a1);
+         _mm512_storeu_si512((void*)(bias + (i / 128) * 16), bsum);
++        if (sum126) {
++            __m512i s1 = _mm512_dpbusd_epi32(z, c1, a0);
++            s1 = _mm512_dpbusd_epi32(s1, c1, a1);
++            sum126[i / 128] = 126 * _mm512_reduce_add_epi32(s1);
++        }
++    }
++}
++
++/* AVX-512 VNNI tile kernel for r4d.iqr kTrellisMad weights: decodes one 16-row tile `rt` on the
++ * fly (zero table lookups, 100% register-resident MAD + vpdpbusd) and computes `out16[r * 16 + i]`
++ * for `R` activation rows and all 16 output rows `rt * 16 + i` simultaneously. */
++template <int R>
++__attribute__((target("avx512f,avx512bw,avx512vnni"))) inline void dot_iqr_tile_rows(
++    const uint8_t* W, const uint8_t* S, const IqrForm& f, int64_t N, int nb, int64_t rt,
++    const int8_t* const* aq, const int32_t* const* asum126, const float* const* asc, int ash,
++    float* out16) {
++    const int64_t K = (int64_t)nb * 128;
++    uint32_t ab[2];
++    std::memcpy(ab, W + iqr_aux_off(f, N, K), 8);
++    const __m512i vA = _mm512_set1_epi32((int)(ab[0] & 0xFFFFFFu));
++    const __m512i vBc = _mm512_set1_epi32((int)ab[1]);
++    const __m512i v3F = _mm512_set1_epi32(0x3F3F3F3F);
++    const __m512i v01 = _mm512_set1_epi32(0x01010101);
++    const __m512i z = _mm512_setzero_si512();
++    const __m512i vDup4 = _mm512_setr_epi32(0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3);
++    const __m512i vSh4 = _mm512_setr_epi32(0, 4, 8, 12, 0, 4, 8, 12, 0, 4, 8, 12, 0, 4, 8, 12);
++    const __m512i vM16 = _mm512_set1_epi32(0xFFFF);
++    const __m512i vRev = _mm512_setr_epi32(15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0);
++
++    const int64_t run_tiles = 1LL << (f.lrun - 4);
++    const int64_t rp = ((rt & (run_tiles - 1)) == 0) ? (rt + run_tiles - 1) : (rt - 1);
++    const int64_t ub = iqr_unit_bytes(f);
++    const int64_t lb = 8LL * (int64_t)f.bits;
++    const bool is_b4_l16 = (f.bits == 4 && f.L == 16);
++    const bool is_row_f32 = (f.scale == kIqrScaleRowF32);
++    const float* cf = is_row_f32 ? (const float*)(S + iqr_cf_off(N)) : nullptr;
++    const float* rs = is_row_f32 ? (const float*)S : nullptr;
++    const uint16_t* bs = is_row_f32 ? nullptr : (const uint16_t*)S;
++
++    __m512 f_acc[R];
++    for (int r = 0; r < R; ++r) f_acc[r] = _mm512_setzero_ps();
++
++    for (int kb = 0; kb < nb; ++kb) {
++        const uint8_t* unit_rt = W + (rt * nb + kb) * ub;
++        const uint8_t* unit_rp = W + (rp * nb + kb) * ub;
++        __m512i acc[R];
++        for (int r = 0; r < R; ++r) acc[r] = z;
++
++        for (int lane = 0; lane < 32; ++lane) {
++            const uint8_t* rt_lane = unit_rt + (size_t)lane * (size_t)lb;
++            const uint8_t* rp_lane = unit_rp + (size_t)lane * (size_t)lb;
++            __m512i we[4];
++            if (is_b4_l16) {
++                for (int e = 0; e < 4; ++e) {
++                    uint64_t own;
++                    uint16_t cont16;
++                    std::memcpy(&own, rt_lane + e * 8, 8);
++                    std::memcpy(&cont16, rp_lane + e * 8, 2);
++                    const uint32_t cont = (uint32_t)(cont16 & 0xFFFu);
++                    const uint32_t w0 = (uint32_t)own;
++                    const uint32_t w1 = (uint32_t)(own >> 16);
++                    const uint32_t w2 = (uint32_t)(own >> 32);
++                    const uint32_t w3 = (uint32_t)((own >> 48) | (cont << 16));
++                    const __m128i w4 = _mm_set_epi32((int)w3, (int)w2, (int)w1, (int)w0);
++                    const __m512i v = _mm512_permutexvar_epi32(vDup4, _mm512_castsi128_si512(w4));
++                    const __m512i st = _mm512_and_si512(_mm512_srlv_epi32(v, vSh4), vM16);
++                    const __m512i h = _mm512_and_si512(
++                        _mm512_add_epi32(_mm512_mullo_epi32(st, vA), vBc), v3F);
++                    we[e] = _mm512_dpbusd_epi32(z, h, v01);
++                }
++            } else {
++                const int B = (int)f.bits;
++                const int own_bits = 16 * B;
++                const int cont_bits = (int)f.L - B;
++                const uint32_t lmask = (1u << f.L) - 1u;
++                for (int e = 0; e < 4; ++e) {
++                    const unsigned __int128 stream =
++                        iqr_read_u128(rt_lane, e * own_bits, own_bits) |
++                        (iqr_read_u128(rp_lane, e * own_bits, cont_bits) << own_bits);
++                    alignas(64) uint32_t st_arr[16];
++                    for (int q = 0; q < 16; ++q)
++                        st_arr[q] = (uint32_t)((stream >> (q * B)) & lmask);
++                    const __m512i st = _mm512_load_si512((const void*)st_arr);
++                    const __m512i h = _mm512_and_si512(
++                        _mm512_add_epi32(_mm512_mullo_epi32(st, vA), vBc), v3F);
++                    we[e] = _mm512_dpbusd_epi32(z, h, v01);
++                }
++            }
++            const __m512i w01 = _mm512_or_si512(we[0], _mm512_slli_epi32(we[1], 8));
++            const __m512i w23 = _mm512_or_si512(we[2], _mm512_slli_epi32(we[3], 8));
++            const __m512i w_u8 = _mm512_or_si512(w01, _mm512_slli_epi32(w23, 16));
++            const int k_off = kb * 128 + 4 * lane;
++            for (int r = 0; r < R; ++r) {
++                int32_t a4_s;
++                std::memcpy(&a4_s, aq[r] + k_off, 4);
++                acc[r] = _mm512_dpbusd_epi32(acc[r], w_u8, _mm512_set1_epi32(a4_s));
++            }
++        }
++
++        if (is_row_f32) {
++            const float cf_k = cf[kb];
++            for (int r = 0; r < R; ++r) {
++                const __m512i d = _mm512_sub_epi32(acc[r], _mm512_set1_epi32(asum126[r][kb]));
++                const __m512 sc = _mm512_set1_ps(asc[r][kb >> ash] * cf_k);
++                f_acc[r] = _mm512_fmadd_ps(_mm512_cvtepi32_ps(d), sc, f_acc[r]);
++            }
++        } else {
++            const __m256i bf16_16 =
++                _mm256_loadu_si256((const __m256i*)(bs + (rt * nb + kb) * 16));
++            const __m512 ws_fwd =
++                _mm512_castsi512_ps(_mm512_slli_epi32(_mm512_cvtepu16_epi32(bf16_16), 16));
++            const __m512 ws_v = _mm512_permutexvar_ps(vRev, ws_fwd);
++            for (int r = 0; r < R; ++r) {
++                const __m512i d = _mm512_sub_epi32(acc[r], _mm512_set1_epi32(asum126[r][kb]));
++                const __m512 sc = _mm512_mul_ps(_mm512_set1_ps(asc[r][kb >> ash]), ws_v);
++                f_acc[r] = _mm512_fmadd_ps(_mm512_cvtepi32_ps(d), sc, f_acc[r]);
++            }
++        }
++    }
++
++    const __m512 rsc = is_row_f32 ? _mm512_loadu_ps(rs + rt * 16) : _mm512_set1_ps(1.0f);
++    for (int r = 0; r < R; ++r) {
++        __m512 res = _mm512_permutexvar_ps(vRev, f_acc[r]);
++        if (is_row_f32) res = _mm512_mul_ps(res, rsc);
++        _mm512_storeu_ps(out16 + r * 16, res);
++    }
++}
++
++__attribute__((target("avx512f,avx512bw,avx512vnni"))) void dot_iqr_tile_any(
++    const uint8_t* W, const uint8_t* S, const IqrForm& f, int64_t N, int nb, int64_t rt,
++    const int8_t* const* aq, const int32_t* const* asum126, const float* const* asc, int ash,
++    int nr, float* out16) {
++    int r = 0;
++    for (; r + 4 <= nr; r += 4)
++        dot_iqr_tile_rows<4>(W, S, f, N, nb, rt, aq + r, asum126 + r, asc + r, ash,
++                             out16 + r * 16);
++    switch (nr - r) {
++    case 3:
++        dot_iqr_tile_rows<3>(W, S, f, N, nb, rt, aq + r, asum126 + r, asc + r, ash,
++                             out16 + r * 16);
++        break;
++    case 2:
++        dot_iqr_tile_rows<2>(W, S, f, N, nb, rt, aq + r, asum126 + r, asc + r, ash,
++                             out16 + r * 16);
++        break;
++    case 1:
++        dot_iqr_tile_rows<1>(W, S, f, N, nb, rt, aq + r, asum126 + r, asc + r, ash,
++                             out16 + r * 16);
++        break;
++    default: break;
++    }
++}
++
++/* AVX-512 row dot for r4d.moew4nh64 (w4nl64a8i8h): 4-bit nibbles in moew4_permute order, exact
++ * 8*kW4nlTable int16 LUT via vpermw + vpmaddwd against int8 activations, E4M3 scales per 64 K. */
++template <int R>
++__attribute__((target("avx512f,avx512bw,avx512vnni"))) inline void dot_w4nl64_rows(
++    const uint8_t* w, const uint8_t* ws, int nb, const int8_t* const* aq,
++    const float* const* asc, int ash, float* out) {
++    const float* e4m3 = w4nl64_e4m3_lut();
++    alignas(64) static constexpr int16_t kLut16[32] = {
++        9, 26, 44, 64, 88, 112, 144, 176, -9, -26, -44, -64, -88, -112, -144, -176,
++        9, 26, 44, 64, 88, 112, 144, 176, -9, -26, -44, -64, -88, -112, -144, -176 };
++    const __m512i vLut = _mm512_load_si512((const void*)kLut16);
++    const __m512i vDeint = _mm512_setr_epi32(0, 8, 1, 9, 2, 10, 3, 11, 4, 12, 5, 13, 6, 14, 7, 15);
++    const __m256i v0f = _mm256_set1_epi8(0x0F);
++    __m512 f[R];
++    for (int r = 0; r < R; ++r) f[r] = _mm512_setzero_ps();
++    for (int b = 0; b < nb; ++b) {
++        for (int sg = 0; sg < 2; ++sg) {
++            const int g64 = b * 128 + sg * 64;
++            const __m256i raw = _mm256_loadu_si256((const __m256i*)(w + g64 / 2));
++            const __m256i lo = _mm256_and_si256(raw, v0f);
++            const __m256i hi = _mm256_and_si256(_mm256_srli_epi16(raw, 4), v0f);
++            const __m512i lh = _mm512_inserti64x4(_mm512_castsi256_si512(lo), hi, 1);
++            const __m512i nib = _mm512_permutexvar_epi32(vDeint, lh);
++            const __m512i w0 =
++                _mm512_permutexvar_epi16(_mm512_cvtepu8_epi16(_mm512_castsi512_si256(nib)), vLut);
++            const __m512i w1 = _mm512_permutexvar_epi16(
++                _mm512_cvtepu8_epi16(_mm512_extracti64x4_epi64(nib, 1)), vLut);
++            const float wsc = e4m3[ws[b * 2 + sg]];
++            for (int r = 0; r < R; ++r) {
++                const __m512i a0 =
++                    _mm512_cvtepi8_epi16(_mm256_loadu_si256((const __m256i*)(aq[r] + g64)));
++                const __m512i a1 =
++                    _mm512_cvtepi8_epi16(_mm256_loadu_si256((const __m256i*)(aq[r] + g64 + 32)));
++                const __m512i dot =
++                    _mm512_add_epi32(_mm512_madd_epi16(w0, a0), _mm512_madd_epi16(w1, a1));
++                f[r] = _mm512_fmadd_ps(_mm512_cvtepi32_ps(dot),
++                                       _mm512_set1_ps(asc[r][b >> ash] * wsc), f[r]);
++            }
++        }
++    }
++    for (int r = 0; r < R; ++r) out[r] = _mm512_reduce_add_ps(f[r]);
++}
++
++__attribute__((target("avx512f,avx512bw,avx512vnni"))) void dot_w4nl64_any(
++    const uint8_t* w, const uint8_t* ws, int nb, const int8_t* const* aq,
++    const float* const* asc, int ash, int nr, float* out) {
++    int r = 0;
++    for (; r + 4 <= nr; r += 4)
++        dot_w4nl64_rows<4>(w, ws, nb, aq + r, asc + r, ash, out + r);
++    switch (nr - r) {
++    case 3: dot_w4nl64_rows<3>(w, ws, nb, aq + r, asc + r, ash, out + r); break;
++    case 2: dot_w4nl64_rows<2>(w, ws, nb, aq + r, asc + r, ash, out + r); break;
++    case 1: dot_w4nl64_rows<1>(w, ws, nb, aq + r, asc + r, ash, out + r); break;
++    default: break;
+     }
+ }
+ 
+@@ -305,10 +576,26 @@ __attribute__((target("avx2,fma"))) void dot_any_avx2(
+ }
+ 
+ /* The kernels the host runs (ct_isa()): 2 AVX-512 VNNI, 1 AVX-VNNI, 3 plain AVX2. */
+-inline void prep_sel(int isa, const int8_t* q, int n, int8_t* dst_q, int32_t* bias) {
+-    if (isa == 2) prep_row(q, n, dst_q, bias);
+-    else if (isa == 3) prep_row_avx2(q, n, dst_q);
+-    else prep_row_256(q, n, dst_q, bias);
++inline void prep_sel(int isa, const int8_t* q, int n, int8_t* dst_q, int32_t* bias,
++                     int32_t* sum126 = nullptr) {
++    if (isa == 2) prep_row(q, n, dst_q, bias, sum126);
++    else if (isa == 3) {
++        prep_row_avx2(q, n, dst_q);
++        if (sum126)
++            for (int i = 0; i < n; i += 128) {
++                int32_t s = 0;
++                for (int j = 0; j < 128; ++j) s += q[i + j];
++                sum126[i / 128] = 126 * s;
++            }
++    } else {
++        prep_row_256(q, n, dst_q, bias);
++        if (sum126)
++            for (int i = 0; i < n; i += 128) {
++                int32_t s = 0;
++                for (int j = 0; j < 128; ++j) s += q[i + j];
++                sum126[i / 128] = 126 * s;
++            }
++    }
+ }
+ inline void dot_sel(int isa, const int8_t* w, const uint16_t* ws, int nb, const int8_t* const* aq,
+                     const int32_t* const* abias, const float* const* asc, int ash, int nr,
+@@ -653,12 +940,13 @@ void ct_worker(CtState& x, int id) {
+             x.item0[0][x.n_jobs] = ia;
+             x.item0[2][x.n_jobs] = ic;
+             x.n_tail = ti;
+-            /* The activation rows, once: signed codes, per-lane bias, and scales. */
++            /* The activation rows, once: signed codes, per-lane bias, 126*sum(a) for IQR, and scales. */
+             const int nas = x.n_embd / x.a_group;
+             for (int r = 0; r < x.rows; ++r) {
+                 prep_sel(isa, b->aq + (size_t)r * x.n_embd, x.n_embd,
+                          x.a_q.data() + (size_t)r * kCtMaxEmbd,
+-                         x.a_bias.data() + (size_t)r * (kCtMaxEmbd / 8));
++                         x.a_bias.data() + (size_t)r * (kCtMaxEmbd / 8),
++                         x.a_sum126.data() + (size_t)r * (kCtMaxEmbd / 128));
+                 for (int s = 0; s < nas; ++s)
+                     x.a_sc[(size_t)r * (kCtMaxEmbd / 128) + s] = b->as[(size_t)r * nas + s];
+             }
+@@ -696,6 +984,8 @@ void ct_worker(CtState& x, int id) {
+         const int n_embd = x.n_embd;
+         const int ash = x.a_group == 256 ? 1 : 0;
+ 
++        const CtLayer& Lcur = x.layers[(size_t)std::clamp(x.layer, 0, kCtMaxLayers - 1)];
++
+         /* Phase A: gate_up, items of kGuChunk weight rows of one job. */
+         for (;;) {
+             const int64_t k = (int64_t)(x.items[0].fetch_add(1, std::memory_order_relaxed) - x.base[0]);
+@@ -709,22 +999,52 @@ void ct_worker(CtState& x, int id) {
+             const int nr = x.job_ti[j + 1] - x.job_ti[j];
+             const int8_t* aq[kCtMaxSlots];
+             const int32_t* abias[kCtMaxSlots];
++            const int32_t* asum[kCtMaxSlots];
+             const float* asc[kCtMaxSlots];
+             for (int r = 0; r < nr; ++r) {
+                 const int t = x.ti_tok[x.job_ti[j] + r];
+                 aq[r] = x.a_q.data() + (size_t)t * kCtMaxEmbd;
+                 abias[r] = x.a_bias.data() + (size_t)t * (kCtMaxEmbd / 8);
++                asum[r] = x.a_sum126.data() + (size_t)t * (kCtMaxEmbd / 128);
+                 asc[r] = x.a_sc.data() + (size_t)t * (kCtMaxEmbd / 128);
+             }
+-            const int8_t* W = (const int8_t*)(uintptr_t)jb.gu;
+-            const uint16_t* S = (const uint16_t*)(uintptr_t)jb.gus;
+             const int nb = n_embd / 128;
+-            float out[kCtMaxSlots];
+-            for (int64_t n = n0; n < n1; ++n) {
+-                dot_sel(isa, W + n * n_embd, S + n * nb, nb, aq, abias, asc, ash, nr, out);
+-                const int64_t col = (n / fc) * wmax + (n % fc);
+-                for (int r = 0; r < nr; ++r)
+-                    x.gbuf[(size_t)(x.job_ti[j] + r) * (2 * kCtMaxFf) + col] = bfr(out[r]);
++            const uint32_t fw = (jb.exp >= 0 && jb.exp < kCtMaxNe) ? Lcur.iqr_gu[jb.exp] : 0u;
++            if (fw == kFormW4nl64) {
++                const uint8_t* W = (const uint8_t*)(uintptr_t)jb.gu;
++                const uint8_t* S = (const uint8_t*)(uintptr_t)jb.gus;
++                float out[kCtMaxSlots];
++                for (int64_t n = n0; n < n1; ++n) {
++                    dot_w4nl64_any(W + n * (n_embd / 2), S + n * (2 * nb), nb, aq, asc, ash, nr,
++                                   out);
++                    const int64_t col = (n / fc) * wmax + (n % fc);
++                    for (int r = 0; r < nr; ++r)
++                        x.gbuf[(size_t)(x.job_ti[j] + r) * (2 * kCtMaxFf) + col] = bfr(out[r]);
++                }
++            } else if (fw != 0u) {
++                const IqrForm f = iqr_form(fw);
++                const uint8_t* W = (const uint8_t*)(uintptr_t)jb.gu;
++                const uint8_t* S = (const uint8_t*)(uintptr_t)jb.gus;
++                float out16[kCtMaxSlots * 16];
++                for (int64_t n = n0; n < n1; n += 16) {
++                    dot_iqr_tile_any(W, S, f, 2 * fc, nb, n / 16, aq, asum, asc, ash, nr, out16);
++                    const int64_t col0 = (n / fc) * wmax + (n % fc);
++                    for (int r = 0; r < nr; ++r) {
++                        float* dst = x.gbuf.data() + (size_t)(x.job_ti[j] + r) * (2 * kCtMaxFf) + col0;
++                        const float* src = out16 + r * 16;
++                        for (int i = 0; i < 16; ++i) dst[i] = bfr(src[i]);
++                    }
++                }
++            } else {
++                const int8_t* W = (const int8_t*)(uintptr_t)jb.gu;
++                const uint16_t* S = (const uint16_t*)(uintptr_t)jb.gus;
++                float out[kCtMaxSlots];
++                for (int64_t n = n0; n < n1; ++n) {
++                    dot_sel(isa, W + n * n_embd, S + n * nb, nb, aq, abias, asc, ash, nr, out);
++                    const int64_t col = (n / fc) * wmax + (n % fc);
++                    for (int r = 0; r < nr; ++r)
++                        x.gbuf[(size_t)(x.job_ti[j] + r) * (2 * kCtMaxFf) + col] = bfr(out[r]);
++                }
+             }
+         }
+         barrier();
+@@ -755,7 +1075,8 @@ void ct_worker(CtState& x, int id) {
+                 x.q_sc[(size_t)ti * (kCtMaxFf / 128) + b0 / 128] = sc;
+             }
+             prep_sel(isa, q, (int)fc, x.q_q.data() + (size_t)ti * kCtMaxFf,
+-                     x.q_bias.data() + (size_t)ti * (kCtMaxFf / 8));
++                     x.q_bias.data() + (size_t)ti * (kCtMaxFf / 8),
++                     x.q_sum126.data() + (size_t)ti * (kCtMaxFf / 128));
+         }
+         barrier();
+ 
+@@ -773,20 +1094,49 @@ void ct_worker(CtState& x, int id) {
+             const int nr = x.job_ti[j + 1] - x.job_ti[j];
+             const int8_t* aq[kCtMaxSlots];
+             const int32_t* abias[kCtMaxSlots];
++            const int32_t* asum[kCtMaxSlots];
+             const float* asc[kCtMaxSlots];
+             for (int r = 0; r < nr; ++r) {
+                 const int ti = x.job_ti[j] + r;
+                 aq[r] = x.q_q.data() + (size_t)ti * kCtMaxFf;
+                 abias[r] = x.q_bias.data() + (size_t)ti * (kCtMaxFf / 8);
++                asum[r] = x.q_sum126.data() + (size_t)ti * (kCtMaxFf / 128);
+                 asc[r] = x.q_sc.data() + (size_t)ti * (kCtMaxFf / 128);
+             }
+-            const int8_t* W = (const int8_t*)(uintptr_t)jb.dn;
+-            const uint16_t* S = (const uint16_t*)(uintptr_t)jb.dns;
+-            float out[kCtMaxSlots];
+-            for (int64_t n = n0; n < n1; ++n) {
+-                dot_sel(isa, W + n * fc, S + n * nb, nb, aq, abias, asc, 0, nr, out);
+-                for (int r = 0; r < nr; ++r)
+-                    x.plane[(size_t)x.ti_row[x.job_ti[j] + r] * n_embd + n] = rad_f32_to_bf16(out[r]);
++            const uint32_t fw = (jb.exp >= 0 && jb.exp < kCtMaxNe) ? Lcur.iqr_dn[jb.exp] : 0u;
++            if (fw == kFormW4nl64) {
++                const uint8_t* W = (const uint8_t*)(uintptr_t)jb.dn;
++                const uint8_t* S = (const uint8_t*)(uintptr_t)jb.dns;
++                float out[kCtMaxSlots];
++                for (int64_t n = n0; n < n1; ++n) {
++                    dot_w4nl64_any(W + n * (fc / 2), S + n * (2 * nb), nb, aq, asc, 0, nr, out);
++                    for (int r = 0; r < nr; ++r)
++                        x.plane[(size_t)x.ti_row[x.job_ti[j] + r] * n_embd + n] =
++                            rad_f32_to_bf16(out[r]);
++                }
++            } else if (fw != 0u) {
++                const IqrForm f = iqr_form(fw);
++                const uint8_t* W = (const uint8_t*)(uintptr_t)jb.dn;
++                const uint8_t* S = (const uint8_t*)(uintptr_t)jb.dns;
++                float out16[kCtMaxSlots * 16];
++                for (int64_t n = n0; n < n1; n += 16) {
++                    dot_iqr_tile_any(W, S, f, n_embd, nb, n / 16, aq, asum, asc, 0, nr, out16);
++                    for (int r = 0; r < nr; ++r) {
++                        uint16_t* dst =
++                            x.plane + (size_t)x.ti_row[x.job_ti[j] + r] * n_embd + n;
++                        const float* src = out16 + r * 16;
++                        for (int i = 0; i < 16; ++i) dst[i] = rad_f32_to_bf16(src[i]);
++                    }
++                }
++            } else {
++                const int8_t* W = (const int8_t*)(uintptr_t)jb.dn;
++                const uint16_t* S = (const uint16_t*)(uintptr_t)jb.dns;
++                float out[kCtMaxSlots];
++                for (int64_t n = n0; n < n1; ++n) {
++                    dot_sel(isa, W + n * fc, S + n * nb, nb, aq, abias, asc, 0, nr, out);
++                    for (int r = 0; r < nr; ++r)
++                        x.plane[(size_t)x.ti_row[x.job_ti[j] + r] * n_embd + n] = rad_f32_to_bf16(out[r]);
++                }
+             }
+         }
+         barrier();
+@@ -799,8 +1149,25 @@ void ct_worker(CtState& x, int id) {
+             x.n_jobs_tot += (uint64_t)x.n_jobs;
+             x.n_rows_tot += (uint64_t)x.n_tail;
+             for (int j = 0; j < x.n_jobs; ++j) {
+-                const int64_t fc = x.wq[x.jobs[j].cls & 1];
+-                x.bytes_tot += (uint64_t)(2 * fc * n_embd + (int64_t)n_embd * fc) * 33 / 32;
++                const CtJob& jb = x.jobs[j];
++                const int64_t fc = x.wq[jb.cls & 1];
++                const uint32_t fgu = (jb.exp >= 0 && jb.exp < kCtMaxNe) ? Lcur.iqr_gu[jb.exp] : 0u;
++                const uint32_t fdn = (jb.exp >= 0 && jb.exp < kCtMaxNe) ? Lcur.iqr_dn[jb.exp] : 0u;
++                if (fgu != 0u || fdn != 0u) {
++                    const uint64_t bgu =
++                        fgu == kFormW4nl64
++                            ? (uint64_t)(2 * fc * n_embd / 2 + 2 * fc * (n_embd / 64))
++                        : fgu ? (uint64_t)iqr_weight_bytes(iqr_form(fgu), 2 * fc, n_embd)
++                              : (uint64_t)(2 * fc * n_embd) * 33 / 32;
++                    const uint64_t bdn =
++                        fdn == kFormW4nl64
++                            ? (uint64_t)(n_embd * fc / 2 + n_embd * (fc / 64))
++                        : fdn ? (uint64_t)iqr_weight_bytes(iqr_form(fdn), n_embd, fc)
++                              : (uint64_t)(n_embd * fc) * 33 / 32;
++                    x.bytes_tot += bgu + bdn;
++                } else {
++                    x.bytes_tot += (uint64_t)(2 * fc * n_embd + (int64_t)n_embd * fc) * 33 / 32;
++                }
+             }
+             x.busy_us += (double)(t1 - t0) * 1e-3;
+             if (t1 - x.last_log_ns > 20000000000ull) {
+@@ -899,7 +1266,8 @@ void Ctx::ct_open(const uint64_t* lo, const uint64_t* hi, int n) {
+     auto x = std::make_unique<CtState>();
+     x->rank = rank_;
+     x->nthr = std::clamp(env_int("RADIANCE_CPU_TAIL_THREADS", 7), 1, 32);
+-    x->cap = std::clamp(env_int("RADIANCE_CPU_TAIL_MAX", kCtMaxJobs), 0, kCtMaxJobs);
++    x->cap = std::clamp(env_int("RADIANCE_CPU_TAIL_MAX", kCtMaxJobs), 0, kCtMaxJobs) |
++             (std::clamp(env_int("RADIANCE_CPU_TAIL_MIN_JOBS", 1), 1, kCtMaxJobs) << 16);
+     x->check = env_int("RADIANCE_CPU_TAIL_CHECK", 0) != 0;
+     x->idle_ns = (uint64_t)std::max(1, env_int("RADIANCE_CPU_TAIL_IDLE_MS", 50)) * 1000000ull;
+     x->stall_layer = env_int("RADIANCE_CPU_TAIL_TEST_STALL", -1);
+@@ -942,16 +1310,18 @@ void Ctx::ct_open(const uint64_t* lo, const uint64_t* hi, int n) {
+     x->layers.resize(kCtMaxLayers);
+     x->a_q.assign((size_t)kCtMaxRows * kCtMaxEmbd, 0);
+     x->a_bias.assign((size_t)kCtMaxRows * (kCtMaxEmbd / 8), 0);
++    x->a_sum126.assign((size_t)kCtMaxRows * (kCtMaxEmbd / 128), 0);
+     x->a_sc.assign((size_t)kCtMaxRows * (kCtMaxEmbd / 128), 0.f);
+     x->gbuf.assign((size_t)kCtMaxSlots * 2 * kCtMaxFf, 0.f);
+     x->q_q.assign((size_t)kCtMaxSlots * kCtMaxFf, 0);
+     x->q_bias.assign((size_t)kCtMaxSlots * (kCtMaxFf / 8), 0);
++    x->q_sum126.assign((size_t)kCtMaxSlots * (kCtMaxFf / 128), 0);
+     x->q_sc.assign((size_t)kCtMaxSlots * (kCtMaxFf / 128), 0.f);
+     x->last_log_ns = rad_mono_ns();
+     x->group_key = registry_;
+     x->group_dead = ct_group_dead_acquire(x->group_key);
+     CtState* xs = x.get();
+-    RAD_INFO("rank %d: cpu tail armed (int8 rotated experts): %d workers once a layer binds, at "
++    RAD_INFO("rank %d: cpu tail armed (int8 + IQR-V4 trellis experts): %d workers once a layer binds, at "
+              "most %d experts a layer%s, %d pool range(s), "
+              "workers block after %llu ms idle, watchdog %llu ms (%llu kHz wall clock) then the "
+              "card recomputes, off after %d timeouts%s",
+@@ -1103,6 +1473,7 @@ bool Ctx::ct_bind(int layer, const RadCpuTail& d, int64_t* n_ok) {
+                 return fmt("class width %lld, n_embd %lld%s", (long long)fc, (long long)d.n_embd,
+                            program_ ? "" : ", no program");
+             });
++        uint32_t fw_gu = 0, fw_dn = 0;
+         for (int k = 0; k < 4 && usable; ++k) {
+             const rad_weight w = d.parts[e * 4 + k];
+             if (!w || (size_t)w >= wmemb_head_.size() || wmemb_head_[w] < 0 ||
+@@ -1113,33 +1484,63 @@ bool Ctx::ct_bind(int layer, const RadCpuTail& d, int64_t* n_ok) {
+                 });
+                 break;
+             }
+-            /* Only plain row-major int8 codes + bf16 1x128 scales (no relayout / bit-packed
+-             * trellis / f32 scales) are readable by ct_worker and ct_fallback_job. */
++            /* Plain row-major int8 + bf16 1x128 scales, OR AVX-512 r4d.iqr kTrellisMad (IQ4R-V4). */
+             const WeightInfo& wi = program_->weights[(size_t)w];
+-            const uint32_t want_dt = (k == 0 || k == 2) ? (uint32_t)RAD_I8 : (uint32_t)RAD_BF16;
+-            const int64_t want_b = (k == 0) ? (2 * fc * d.n_embd)
+-                                 : (k == 1) ? (2 * fc * (d.n_embd / 128) * 2)
+-                                 : (k == 2) ? (d.n_embd * fc)
+-                                            : (d.n_embd * (fc / 128) * 2);
+             const int64_t got_b = wi.stored_bytes > 0 ? wi.stored_bytes : wi.logical_bytes;
+-            if (!wi.layout_tag.empty() || wi.decl.dtype != want_dt || got_b != want_b) {
+-                usable = false;
+-                if (!wi.layout_tag.empty())
+-                    off(2, e, k, [&] {
+-                        return fmt("laid out for its kernel ('%s'); the CPU reads plain row-major "
+-                                   "int8 codes and bf16 1x128 scales", wi.layout_tag.c_str());
+-                    });
+-                else if (wi.decl.dtype != want_dt)
+-                    off(3, e, k, [&] {
+-                        return fmt("%s, the CPU reads %s", rad_dtype_name(wi.decl.dtype),
+-                                   rad_dtype_name(want_dt));
+-                    });
+-                else
+-                    off(4, e, k, [&] {
+-                        return fmt("%lld bytes, the CPU reads %lld", (long long)got_b,
+-                                   (long long)want_b);
+-                    });
+-                break;
++            const int64_t N_k = (k < 2) ? (2 * fc) : d.n_embd;
++            const int64_t K_k = (k < 2) ? d.n_embd : fc;
++            bool ok_fmt = false;
++            if (ct_isa() == 2 && (k == 0 || k == 2) && wi.layout_tag == "r4d.iqr.w" &&
++                (wi.stored_dtype & ~kIqrWordMask) == kIqrW) {
++                const uint32_t fw = wi.stored_dtype & kIqrWordMask;
++                const IqrForm f = iqr_form(fw);
++                if (iqr_supported(fw) && got_b == iqr_weight_bytes(f, N_k, K_k) &&
++                    (N_k % (1LL << f.lrun)) == 0) {
++                    if (k == 0) fw_gu = fw; else fw_dn = fw;
++                    ok_fmt = true;
++                }
++            } else if (ct_isa() == 2 && (k == 1 || k == 3) && wi.layout_tag == "r4d.iqr.s" &&
++                       (wi.stored_dtype & ~kIqrWordMask) == kIqrS) {
++                const uint32_t fw = wi.stored_dtype & kIqrWordMask;
++                const uint32_t pair_fw = (k == 1) ? fw_gu : fw_dn;
++                if (pair_fw != 0u && fw == pair_fw &&
++                    got_b == iqr_scale_bytes(iqr_form(fw), N_k, K_k)) {
++                    ok_fmt = true;
++                }
++            } else if (ct_isa() == 2 && (k == 0 || k == 2) && wi.layout_tag == "r4d.moew4nh64.w" &&
++                       got_b == (N_k * K_k / 2)) {
++                if (k == 0) fw_gu = kFormW4nl64; else fw_dn = kFormW4nl64;
++                ok_fmt = true;
++            } else if (ct_isa() == 2 && (k == 1 || k == 3) && wi.layout_tag == "r4d.moew4nh64.s" &&
++                       wi.stored_dtype == RAD_F8E4M3 && got_b == (N_k * (K_k / 64))) {
++                const uint32_t pair_fw = (k == 1) ? fw_gu : fw_dn;
++                if (pair_fw == kFormW4nl64) ok_fmt = true;
++            }
++            if (!ok_fmt) {
++                const uint32_t want_dt = (k == 0 || k == 2) ? (uint32_t)RAD_I8 : (uint32_t)RAD_BF16;
++                const int64_t want_b = (k == 0) ? (2 * fc * d.n_embd)
++                                     : (k == 1) ? (2 * fc * (d.n_embd / 128) * 2)
++                                     : (k == 2) ? (d.n_embd * fc)
++                                                : (d.n_embd * (fc / 128) * 2);
++                if (!wi.layout_tag.empty() || wi.decl.dtype != want_dt || got_b != want_b) {
++                    usable = false;
++                    if (!wi.layout_tag.empty())
++                        off(2, e, k, [&] {
++                            return fmt("laid out for its kernel ('%s', stored_dt=0x%x); unsupported by CPU tail",
++                                       wi.layout_tag.c_str(), (unsigned)wi.stored_dtype);
++                        });
++                    else if (wi.decl.dtype != want_dt)
++                        off(3, e, k, [&] {
++                            return fmt("%s, the CPU reads %s", rad_dtype_name(wi.decl.dtype),
++                                       rad_dtype_name(want_dt));
++                        });
++                    else
++                        off(4, e, k, [&] {
++                            return fmt("%lld bytes, the CPU reads %lld", (long long)got_b,
++                                       (long long)want_b);
++                        });
++                    break;
++                }
+             }
+             /* A weight read by two ops is in two tables (MoeQ's moe_gemm_q and the fused
+              * moe_gemm_q_gated or moe_gemm_q_relu2_fp8 list one run of gate_up); the mover keeps
+@@ -1173,6 +1574,8 @@ bool Ctx::ct_bind(int layer, const RadCpuTail& d, int64_t* n_ok) {
+         }
+         if (usable) {
+             ++*n_ok;
++            x.layers[(size_t)layer].iqr_gu[(size_t)e] = fw_gu;
++            x.layers[(size_t)layer].iqr_dn[(size_t)e] = fw_dn;
+             std::vector<int32_t>& sl = x.layers[(size_t)layer].slots;
+             for (int k = 0; k < 4; ++k)
+                 if (part_slots[k] >= 0 && std::find(sl.begin(), sl.end(), part_slots[k]) == sl.end())
+diff --git a/core/runtime/cputail.h b/core/runtime/cputail.h
+index 0030eb1..c2ef262 100644
+--- a/core/runtime/cputail.h
++++ b/core/runtime/cputail.h
+@@ -62,8 +62,8 @@ constexpr int kCtFbEmbd = 2560;
+ constexpr int kCtFbFf   = 512;
+ 
+ struct CtJob {
+-    uint64_t gu, gus, dn, dns;      /* host addresses: codes [N, K] int8, scales [N, K/128] bf16 */
+-    int32_t  cls, row0, n, pad;     /* parity class; first `edn` row; rows */
++    uint64_t gu, gus, dn, dns;      /* host addresses: int8 or r4d.iqr.w/s codes & scales */
++    int32_t  cls, row0, n, exp;     /* parity class; first `edn` row; rows; expert index */
+ };
+ /* The mailbox, pinned host memory; ct_post writes everything, then `seq`. */
+ struct CtBox {
+diff --git a/core/runtime/cputail.hip b/core/runtime/cputail.hip
+index 16cd24c..cbe5383 100644
+--- a/core/runtime/cputail.hip
++++ b/core/runtime/cputail.hip
+@@ -79,9 +79,11 @@ __global__ __launch_bounds__(kPostThreads) void ct_post_k(
+     }
+     __syncthreads();
+     if (!s_ok) host = 0;
++    const int min_jobs = cap >> 16;
++    cap &= 0xFFFF;
+     int n_host = 0;
+     const int hpos = ct_scan(host, s_w, &n_host);
+-    const int eff = host && hpos < cap && hpos < rad::kCtMaxJobs;
++    const int eff = host && n_host >= min_jobs && hpos < cap && hpos < rad::kCtMaxJobs;
+     int nj = 0, nl = 0, row0 = c0, lpos = 0;
+     const int j = ct_scan(eff, s_w, &nj);
+     if (check) {
+@@ -101,7 +103,7 @@ __global__ __launch_bounds__(kPostThreads) void ct_post_k(
+         }
+     }
+     if (eff) {
+-        box->jobs[j] = { p[0], p[1], p[2], p[3], tid & 1, row0, cnt, 0 };
++        box->jobs[j] = { p[0], p[1], p[2], p[3], tid & 1, row0, cnt, tid };
+         for (int i = 0; i < cnt; ++i) {
+             if (!check) sorted[row0 + i] = s_sorted[c0 + i];
+             box->slot[row0 + i] = s_sorted[c0 + i];
+diff --git a/core/runtime/cputail_state.h b/core/runtime/cputail_state.h
+index a2a87dd..24496f9 100644
+--- a/core/runtime/cputail_state.h
++++ b/core/runtime/cputail_state.h
+@@ -23,6 +23,9 @@ struct CtLayer {
+     bool    bound = false;
+     bool    seen = false;
+     int     unready = 0;              /* posts that found a GEMM table not made yet */
++    /* Per-expert IQR form word (0 = plain row-major int8; non-zero = r2d_iqr kTrellisMad word). */
++    uint32_t iqr_gu[kCtMaxNe] = {};
++    uint32_t iqr_dn[kCtMaxNe] = {};
+ };
+ 
+ /* Posts a layer may wait for its tables before the rank says so. */
+@@ -117,10 +120,12 @@ struct CtState {
+      * and the down input. */
+     std::vector<int8_t>   a_q;         /* [kCtMaxRows][kCtMaxEmbd] */
+     std::vector<int32_t>  a_bias;      /* [kCtMaxRows][kCtMaxEmbd / 8] (16 lanes per 128-block) */
++    std::vector<int32_t>  a_sum126;    /* [kCtMaxRows][kCtMaxEmbd / 128] (126 * sum(a) for IQR) */
+     std::vector<float>    a_sc;        /* [kCtMaxRows][kCtMaxEmbd / 128] */
+     std::vector<float>    gbuf;        /* [kCtMaxSlots][2 * kCtMaxFf] */
+     std::vector<int8_t>   q_q;         /* [kCtMaxSlots][kCtMaxFf] */
+     std::vector<int32_t>  q_bias;      /* [kCtMaxSlots][kCtMaxFf / 8] */
++    std::vector<int32_t>  q_sum126;    /* [kCtMaxSlots][kCtMaxFf / 128] */
+     std::vector<float>    q_sc;        /* [kCtMaxSlots][kCtMaxFf / 128] */
+ 
+     /* Counters, thread 0's. */

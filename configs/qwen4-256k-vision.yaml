@@ -1,0 +1,33 @@
+server:
+  host: 127.0.0.1
+  port: 8080
+memory:
+  gpu-headroom-mib: 512
+  host-headroom-mib: 1024
+  queue-reserve: 2
+models:
+  qwen4-35b-a3b:
+    model: /path/to/models/swift-qwen4-heretic-iq4r-v4-df2.rad
+    tp: 1
+    placement: expert_tiered
+    weights-disk-tier: false
+    host-pool-mib: 16896
+    copyless-residents: true
+    ngram-placement: disk
+    vision-tower-placement: ram
+    vision-cache-mib: 512
+    kv-cache-dtype: i6r
+    max-num-seqs: 1
+    max-model-len: 262144
+    kv-resident: 49152
+    kv-host-tokens: 262144
+    checkpoint-slots: 16
+    checkpoint-dtype: bf16
+    checkpoint-draft-window: true
+    prefill-tail-snapshot: off
+    draft-window: fixed
+    draft-coupling: on
+    draft-verify: traversal
+    draft-depth: adaptive
+    draft-depth-min: 2
+    draft-depth-stop: 0.50

@@ -1,0 +1,144 @@
+diff --git a/arch/common/rad_block_moe_q.h b/arch/common/rad_block_moe_q.h
+index 0519e51..6d83cae 100644
+--- a/arch/common/rad_block_moe_q.h
++++ b/arch/common/rad_block_moe_q.h
+@@ -3419,7 +3419,12 @@ inline void MoeQ::pass(RadCtx* c_, int64_t T, int64_t r0, int64_t rows, bool own
+      * compute-bound at such heights, and with the arm beside it the pair ends later than the two
+      * in turn. Flash-Next's 16- and 32-row verify passes on two R9700: 22.1 -> 21.9 ms and
+      * 31.6 -> 30.95 ms. Below, the arm fits inside the routed GEMM's time and stays beside it. */
+-    const bool sh_first = shared && gu_trellis && rows * k >= kSharedFirstRows;
++    static const int64_t sh_first_thr = [] {
++        const char* s = std::getenv("RADIANCE_MOE_SHARED_FIRST_ROWS");
++        const int v = (s && *s) ? std::atoi(s) : 0;
++        return v > 0 ? (int64_t)v : kSharedFirstRows;
++    }();
++    const bool sh_first = shared && gu_trellis && rows * k >= sh_first_thr;
+     /* The routed GEMMs' `split` (split_tok), on a pass that is the whole step. */
+     const int skip6 = c.cyclic6 ? (g.rank - layer % 6 + 7) % 6 : -1;
+     const int first_local = skip6 == 0 ? 1 : 0;
+diff --git a/arch/qwen4exp_fp8/qwen4exp_fp8.cpp b/arch/qwen4exp_fp8/qwen4exp_fp8.cpp
+index f7f0296..73f4037 100644
+--- a/arch/qwen4exp_fp8/qwen4exp_fp8.cpp
++++ b/arch/qwen4exp_fp8/qwen4exp_fp8.cpp
+@@ -1965,17 +1965,31 @@ static int declare(RadBuilder* b, const RadModelMeta* meta, const RadBuildCtx* c
+      * still being placed. The same kernels on the same operands; only what a recorded pass
+      * starts first changes. */
+     {
++        const char* sh_dn_env = std::getenv("RADIANCE_Q4_SH_DN_FIRST");
++        const bool sh_dn_on = !(sh_dn_env && sh_dn_env[0] == '0');
+         for (Layer& lay : m.layers) {
+             if (lay.full) lay.attn.kv_first_rows = kPrefetchRows;
+-            lay.mlp.sh_down_first_lo = kVerifyRows;
+-            lay.mlp.sh_down_first_hi = kPrefetchRows;
++            if (sh_dn_on) {
++                lay.mlp.sh_down_first_lo = kVerifyRows;
++                lay.mlp.sh_down_first_hi = kPrefetchRows;
++            }
+         }
+     }
+ 
+     /* ---- the delta nets' out projections, read beside their decode recurrent updates
+      * (kGdnOutPrefetchBytes), and the full-attention layers' beside the attention
+-     * (kAttnOutPrefetchBytes). At more than one rank; --weight-prefetch off declares none. */
+-    if (g.world > 1 && !ctx->weight_prefetch_off && rad_op_declared(b, "prefetch")) {
++     * (kAttnOutPrefetchBytes). Enabled at world > 1 by default, or on TP=1 when
++     * RADIANCE_Q4_TP1_PREFETCH=1 (mixer out only) / =2 (mixer out + router). */
++    const int tp1_pf = [] {
++        const char* s = std::getenv("RADIANCE_Q4_TP1_PREFETCH");
++        return (s && *s) ? std::atoi(s) : 0;
++    }();
++    const int64_t pf_blk_v = [] {
++        const char* s = std::getenv("RADIANCE_Q4_PF_BLOCKS");
++        const int v = (s && *s) ? std::atoi(s) : 0;
++        return (v >= 8 && v <= 64) ? (int64_t)v : kPrefetchBlocksVerify;
++    }();
++    if ((g.world > 1 || tp1_pf > 0) && !ctx->weight_prefetch_off && rad_op_declared(b, "prefetch")) {
+         for (size_t li = 0; li < m.layers.size(); ++li) {
+             Layer& lay = m.layers[li];
+             if (lay.full) {
+@@ -1984,10 +1998,10 @@ static int declare(RadBuilder* b, const RadModelMeta* meta, const RadBuildCtx* c
+                 lay.attn.op_pf_o_s = decl_prefetch(b, lay.attn.o.w, kAttnOutPrefetchBytes,
+                                                    kPrefetchBlocksVerifyShort);
+                 lay.attn.op_pf_o_v = decl_prefetch(b, lay.attn.o.w, kAttnOutPrefetchBytes,
+-                                                   kPrefetchBlocksVerify);
++                                                   pf_blk_v);
+                 lay.attn.pf_o_s_rows = kVerifyRows;
+                 lay.attn.pf_o_v_rows = kVerifyLongRows;
+-                if (li > 0 && lay.attn.qg.w)
++                if (g.world > 1 && li > 0 && lay.attn.qg.w)
+                     lay.op_pf_in = decl_prefetch(b, lay.attn.qg.w, (int64_t)8 << 20,
+                                                  kPrefetchBlocksTriple);
+                 continue;
+@@ -1999,40 +2013,44 @@ static int declare(RadBuilder* b, const RadModelMeta* meta, const RadBuildCtx* c
+             lay.gdn.op_pf_out_s   = decl_prefetch(b, lay.gdn.out.w, kGdnOutPrefetchBytes,
+                                                   kPrefetchBlocksVerifyShort);
+             lay.gdn.op_pf_out_v   = decl_prefetch(b, lay.gdn.out.w, kGdnOutPrefetchBytes,
+-                                                  kPrefetchBlocksVerify);
++                                                  pf_blk_v);
+             lay.gdn.pf_out_s_rows = kVerifyRows;
+             lay.gdn.pf_out_v_rows = kVerifyLongRows;
+-            if (li > 0 && lay.gdn.in.w)
++            if (g.world > 1 && li > 0 && lay.gdn.in.w)
+                 lay.op_pf_in = decl_prefetch(b, lay.gdn.in.w, (int64_t)8 << 20,
+                                              kPrefetchBlocksTriple);
+         }
+-        for (Layer& lay : m.layers) {
+-            if (!lay.mlp.w_router) continue;
+-            lay.op_pf_router = decl_prefetch(b, lay.mlp.w_router, kRouterPrefetchBytes,
+-                                             kPrefetchBlocksTriple);
+-            lay.op_pf_router_s = decl_prefetch(b, lay.mlp.w_router, kRouterPrefetchBytes,
+-                                               kPrefetchBlocksVerifyShort);
+-            lay.op_pf_router_v = decl_prefetch(b, lay.mlp.w_router, kRouterPrefetchBytes,
+-                                               kPrefetchBlocksVerifyRouter);
++        if (g.world > 1 || tp1_pf >= 2) {
++            for (Layer& lay : m.layers) {
++                if (!lay.mlp.w_router) continue;
++                lay.op_pf_router = decl_prefetch(b, lay.mlp.w_router, kRouterPrefetchBytes,
++                                                 kPrefetchBlocksTriple);
++                lay.op_pf_router_s = decl_prefetch(b, lay.mlp.w_router, kRouterPrefetchBytes,
++                                                   kPrefetchBlocksVerifyShort);
++                lay.op_pf_router_v = decl_prefetch(b, lay.mlp.w_router, kRouterPrefetchBytes,
++                                                   kPrefetchBlocksVerifyRouter);
++            }
++        }
++        if (g.world > 1) {
++            /* Connection matrices read beside the mixer and FFN all-reduces: 3 x 11 = 33 blocks
++             * per AR window at T = 1 (strictly below 36 WGPs on gfx1030). */
++            for (size_t li = 1; li < m.layers.size(); ++li)
++                m.layers[li].hc_mix.op_pf_down = decl_prefetch(b, m.layers[li].hc_mix.w_down,
++                                                               (int64_t)8 << 20,
++                                                               kPrefetchBlocksTriple);
++            for (size_t li = 0; li < m.layers.size(); ++li)
++                m.layers[li].hc_ffn.op_pf_down = decl_prefetch(b, m.layers[li].hc_ffn.w_down,
++                                                               (int64_t)8 << 20,
++                                                               kPrefetchBlocksTriple);
++            for (size_t li = 0; li < m.layers.size(); ++li)
++                m.layers[li].hc_ffn.op_pf_up = decl_prefetch(b, m.layers[li].hc_ffn.w_up,
++                                                             (int64_t)8 << 20,
++                                                             kPrefetchBlocksTriple);
++            for (size_t li = 1; li < m.layers.size(); ++li)
++                m.layers[li].hc_mix.op_pf_up = decl_prefetch(b, m.layers[li].hc_mix.w_up,
++                                                             (int64_t)8 << 20,
++                                                             kPrefetchBlocksTriple);
+         }
+-        /* Connection matrices read beside the mixer and FFN all-reduces: 3 x 11 = 33 blocks
+-         * per AR window at T = 1 (strictly below 36 WGPs on gfx1030). */
+-        for (size_t li = 1; li < m.layers.size(); ++li)
+-            m.layers[li].hc_mix.op_pf_down = decl_prefetch(b, m.layers[li].hc_mix.w_down,
+-                                                           (int64_t)8 << 20,
+-                                                           kPrefetchBlocksTriple);
+-        for (size_t li = 0; li < m.layers.size(); ++li)
+-            m.layers[li].hc_ffn.op_pf_down = decl_prefetch(b, m.layers[li].hc_ffn.w_down,
+-                                                           (int64_t)8 << 20,
+-                                                           kPrefetchBlocksTriple);
+-        for (size_t li = 0; li < m.layers.size(); ++li)
+-            m.layers[li].hc_ffn.op_pf_up = decl_prefetch(b, m.layers[li].hc_ffn.w_up,
+-                                                         (int64_t)8 << 20,
+-                                                         kPrefetchBlocksTriple);
+-        for (size_t li = 1; li < m.layers.size(); ++li)
+-            m.layers[li].hc_mix.op_pf_up = decl_prefetch(b, m.layers[li].hc_mix.w_up,
+-                                                         (int64_t)8 << 20,
+-                                                         kPrefetchBlocksTriple);
+     }
+ 
+     m.op_gather = rw(b, RAD_OP(b, "gather_rows",

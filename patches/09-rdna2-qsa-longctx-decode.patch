@@ -1,0 +1,483 @@
+diff --git a/libgfx1030/r2d_attn_paged_gqa8.hip b/libgfx1030/r2d_attn_paged_gqa8.hip
+index 6505a36..4933b83 100644
+--- a/libgfx1030/r2d_attn_paged_gqa8.hip
++++ b/libgfx1030/r2d_attn_paged_gqa8.hip
+@@ -2505,11 +2505,352 @@ static inline int g8_maybe_union_i8_launch(const R2dArgs* a, long long scratch_b
+ #endif
+ }
+ 
++/* Opt-in native fdot2 split-KV decode for GQA=8, q_len=1 (QSA sparse decode, head_dim=256, bs=4):
++ * 8 waves (256 threads) = 1 wave per Q-head, 1 query row per wave (~56 VGPRs vs 200 in generic
++ * r2d_attn_decode_kernel), double-buffered 16 KiB LDS sK/sV0/sV1, native v_dot2c_f32_f16 QK+PV,
++ * reuses decode_merge_launch. Enabled via RADIANCE_R2D_GQA8_FDOT2_DECODE=1. */
++#if R2D_ATTN_GQ && R2D_ATTN_H256 && G8_GQA == 8 && G8_BLOCK_SIZE == 4
++static inline bool r2d_gqa8_fdot2_decode_on() {
++    static const bool on = []() {
++        const char* s = std::getenv("RADIANCE_R2D_GQA8_FDOT2_DECODE");
++        return s && s[0] && !(s[0] == '0' && !s[1]);
++    }();
++    return on;
++}
++
++template <int GQ, bool SPLIT, int KVB = 0>
++__device__ __forceinline__
++void r2d_attn_decode_gqa8_q1_fdot2_body(const R2dArgs& a, int splits, const R2dGateQuant& gq) {
++    constexpr int ROWB  = r2d_kv_rowb<KVB>();
++    constexpr int KSOFF = r2d_kv_ksoff<KVB>();
++    constexpr int VSOFF = KSOFF + 2;
++    using SkT = typename R2dSkElem<KVB>::type;
++    __shared__ SkT   sK[2][16][32];
++    __shared__ uint4 sV0[2][8][32];
++    __shared__ uint4 sV1[2][8][32];
++
++    const int tid  = threadIdx.x;
++    const int lane = tid & 31;
++    const int w    = (int)__builtin_amdgcn_readfirstlane((int)(tid >> 5)); /* 0..7 = Q head */
++    const int sp   = blockIdx.x;
++    const int kvh  = blockIdx.y;
++    const int seq  = blockIdx.z;
++    const int ctx  = a.seqused_k[seq];
++    if constexpr (SPLIT) {
++        if (ctx <= 0) return;
++    }
++
++    const int ntl  = ctx > 0 ? r2d_attn_tiles(ctx, R2D_D_TILE) : 0;
++    const int tps  = ntl > 0 ? (ntl + splits - 1) / splits : 0;
++    const int t_lo = sp * tps;
++    if constexpr (SPLIT) {
++        if (t_lo >= ntl) return;
++    }
++    const int t_hi   = min(t_lo + tps, ntl);
++    const int ntiles = (ctx > 0 && t_lo < ntl) ? (t_hi - t_lo) : 0;
++    const int cnt    = ctx > 0 ? ((ctx + 3) >> 2) : 1;
++
++    const int qhead = kvh * 8 + w;
++    const float mul = a.scale * 1.44269504089f;
++    const size_t job = (size_t)seq * a.q_heads + qhead;
++    const uint4 qraw = *(const uint4*)((const uint16_t*)a.q + job * 256 + lane * 8);
++    uint32_t qf[4];
++    if constexpr (KVB != 0) {
++        float qv[8] = { bf16w_lo(qraw.x), bf16w_hi(qraw.x), bf16w_lo(qraw.y), bf16w_hi(qraw.y),
++                        bf16w_lo(qraw.z), bf16w_hi(qraw.z), bf16w_lo(qraw.w), bf16w_hi(qraw.w) };
++        if (a.i4r_rot & 1) {
++            r2d_i4r::rot_wave<256>(qv, lane, mul * 0.0625f);
++        } else {
++#pragma unroll
++            for (int j = 0; j < 8; ++j) qv[j] *= mul;
++        }
++        qf[0] = DT16<1>::pk(qv[0], qv[1]);
++        qf[1] = DT16<1>::pk(qv[2], qv[3]);
++        qf[2] = DT16<1>::pk(qv[4], qv[5]);
++        qf[3] = DT16<1>::pk(qv[6], qv[7]);
++    } else {
++        qf[0] = r2d_attn_qcvt<DT16<1>, 1, 1>(qraw.x, mul);
++        qf[1] = r2d_attn_qcvt<DT16<1>, 1, 1>(qraw.y, mul);
++        qf[2] = r2d_attn_qcvt<DT16<1>, 1, 1>(qraw.z, mul);
++        qf[3] = r2d_attn_qcvt<DT16<1>, 1, 1>(qraw.w, mul);
++    }
++
++    float acc[8] = {0, 0, 0, 0, 0, 0, 0, 0};
++    float m_ref = -3.0e38f;
++    float l_i   = 0.0f;
++    float off   = DT16<1>::SHIFT + 3.0e38f;
++
++    if (ntiles > 0) {
++        const uint8_t* kv_base = (const uint8_t*)a.kv + (size_t)kvh * a.kv_head_stride;
++        const int* U = a.block_table + (size_t)seq * a.max_blocks;
++        const int k_id = (lane >> 2) & 7;
++        const int h16 = (lane >> 4) & 1;
++        const int h8  = (lane >> 3) & 1;
++        const int h4  = (lane >> 2) & 1;
++
++        uint16_t dummy_ksc[1][1];
++        auto load_kv = [&](int ti, uint2& ka, uint2& kb, uint2& kc, uint2& kd,
++                           uint32_t& ksa, uint32_t& ksb, uint32_t& ks_v) {
++            const int p0 = (t_lo + ti) << 2;
++            const int pg = U[min(p0 + (w >> 1), cnt - 1)];
++            const size_t slot0 = (size_t)pg * a.kv_block_stride + (size_t)(2 * (w & 1)) * ROWB;
++            const size_t slot1 = slot0 + ROWB;
++            ka = r2d_kv_load8<KVB>(kv_base + slot0, 0, lane);
++            ksa = *(const uint16_t*)(kv_base + slot0 + KSOFF);
++            kb = r2d_kv_load8<KVB>(kv_base + slot1, 0, lane);
++            ksb = *(const uint16_t*)(kv_base + slot1 + KSOFF);
++            kc = r2d_kv_load8<KVB>(kv_base + slot0, 1, lane);
++            const uint32_t vsc = *(const uint16_t*)(kv_base + slot0 + VSOFF);
++            kd = r2d_kv_load8<KVB>(kv_base + slot1, 1, lane);
++            const uint32_t vsd = *(const uint16_t*)(kv_base + slot1 + VSOFF);
++            ks_v = vsc | (vsd << 16);
++        };
++        auto store_kv = [&](int buf, const uint2& ka, const uint2& kb, const uint2& kc, const uint2& kd,
++                            uint32_t ksa, uint32_t ksb, uint32_t ks_v) {
++            r2d_sk_store<KVB>(sK, dummy_ksc, buf, 2 * w + 0, lane, ka, ksa);
++            r2d_sk_store<KVB>(sK, dummy_ksc, buf, 2 * w + 1, lane, kb, ksb);
++            const uint32_t vsc = ks_v & 0xFFFFu;
++            const uint32_t vsd = ks_v >> 16;
++            uint32_t ve[4], vo[4];
++            r2d_kv_unpack8_f16<KVB>(kc, vsc, lane, ve);
++            r2d_kv_unpack8_f16<KVB>(kd, vsd, lane, vo);
++            sV0[buf][w][lane] = make_uint4(
++                __builtin_amdgcn_perm(vo[0], ve[0], 0x05040100u),
++                __builtin_amdgcn_perm(vo[0], ve[0], 0x07060302u),
++                __builtin_amdgcn_perm(vo[1], ve[1], 0x05040100u),
++                __builtin_amdgcn_perm(vo[1], ve[1], 0x07060302u));
++            sV1[buf][w][lane] = make_uint4(
++                __builtin_amdgcn_perm(vo[2], ve[2], 0x05040100u),
++                __builtin_amdgcn_perm(vo[2], ve[2], 0x07060302u),
++                __builtin_amdgcn_perm(vo[3], ve[3], 0x05040100u),
++                __builtin_amdgcn_perm(vo[3], ve[3], 0x07060302u));
++        };
++
++        uint2 ka{}, kb{}, kc{}, kd{};
++        uint32_t ksa = 0, ksb = 0, ks_v = 0;
++        load_kv(0, ka, kb, kc, kd, ksa, ksb, ks_v);
++        store_kv(0, ka, kb, kc, kd, ksa, ksb, ks_v);
++        lds_barrier();
++        if (ntiles > 1) load_kv(1, ka, kb, kc, kd, ksa, ksb, ks_v);
++
++#pragma unroll 1
++        for (int ti = 0; ti < ntiles; ++ti) {
++            const int buf = ti & 1;
++            const int tile_idx = t_lo + ti;
++#pragma unroll 1
++            for (int sub = 0; sub < 2; ++sub) {
++                const int k_base = tile_idx * 16 + sub * 8;
++                if (k_base >= ctx) break;
++                const int k_off = sub * 8;
++
++                float p[8];
++#pragma unroll
++                for (int k = 0; k < 8; ++k) {
++                    const uint4 kd_k = sK[buf][k_off + k][lane];
++                    float d = 0.0f;
++                    d = __builtin_amdgcn_fdot2(__builtin_bit_cast(v2hf_dt, qf[0]), __builtin_bit_cast(v2hf_dt, kd_k.x), d, false);
++                    d = __builtin_amdgcn_fdot2(__builtin_bit_cast(v2hf_dt, qf[1]), __builtin_bit_cast(v2hf_dt, kd_k.y), d, false);
++                    d = __builtin_amdgcn_fdot2(__builtin_bit_cast(v2hf_dt, qf[2]), __builtin_bit_cast(v2hf_dt, kd_k.z), d, false);
++                    d = __builtin_amdgcn_fdot2(__builtin_bit_cast(v2hf_dt, qf[3]), __builtin_bit_cast(v2hf_dt, kd_k.w), d, false);
++                    p[k] = d;
++                }
++                float q4[4];
++#pragma unroll
++                for (int j = 0; j < 4; ++j) {
++                    const float keep = h16 ? p[4 + j] : p[j];
++                    const float send = h16 ? p[j] : p[4 + j];
++                    q4[j] = keep + r2d_xor_lane<16>(send);
++                }
++                float q2[2];
++#pragma unroll
++                for (int j = 0; j < 2; ++j) {
++                    const float keep = h8 ? q4[2 + j] : q4[j];
++                    const float send = h8 ? q4[j] : q4[2 + j];
++                    q2[j] = keep + r2d_xor_lane<8>(send);
++                }
++                float sc = (h4 ? q2[1] : q2[0]) + r2d_xor_lane<4>(h4 ? q2[0] : q2[1]);
++                sc += r2d_xor_lane<2>(sc);
++                sc += r2d_xor_lane<1>(sc);
++                if (k_base + k_id >= ctx) sc = -INFINITY;
++
++                float rmax = sc;
++                rmax = fmaxf(rmax, r2d_xor_lane<16>(rmax));
++                rmax = fmaxf(rmax, r2d_xor_lane<8>(rmax));
++                rmax = fmaxf(rmax, r2d_xor_lane<4>(rmax));
++                rmax = __builtin_bit_cast(float, __builtin_amdgcn_readfirstlane(__builtin_bit_cast(int, rmax)));
++                if (rmax > m_ref + DT16<1>::GROW) {
++                    const float mnew = fmaxf(rmax, -3.0e38f);
++                    const float alpha = ex2(m_ref - mnew);
++#pragma unroll
++                    for (int d = 0; d < 8; ++d) acc[d] *= alpha;
++                    l_i *= alpha;
++                    m_ref = mnew;
++                    off   = DT16<1>::SHIFT - mnew;
++                }
++                const float p_f32 = ex2(sc + off);
++                float lsum = p_f32;
++                lsum += r2d_xor_lane<16>(lsum);
++                lsum += r2d_xor_lane<8>(lsum);
++                lsum += r2d_xor_lane<4>(lsum);
++                lsum = __builtin_bit_cast(float, __builtin_amdgcn_readfirstlane(__builtin_bit_cast(int, lsum)));
++                l_i += lsum;
++
++                const uint32_t pk = DT16<1>::pk(p_f32, r2d_xor_lane<4>(p_f32));
++                const uint32_t ps0 = (uint32_t)__builtin_amdgcn_readlane((int)pk, 0);
++                const uint32_t ps1 = (uint32_t)__builtin_amdgcn_readlane((int)pk, 8);
++                const uint32_t ps2 = (uint32_t)__builtin_amdgcn_readlane((int)pk, 16);
++                const uint32_t ps3 = (uint32_t)__builtin_amdgcn_readlane((int)pk, 24);
++                const uint32_t p_sgpr[4] = { ps0, ps1, ps2, ps3 };
++#pragma unroll
++                for (int m = 0; m < 4; ++m) {
++                    const v2hf_dt pv = __builtin_bit_cast(v2hf_dt, p_sgpr[m]);
++                    const uint4 v0 = sV0[buf][sub * 4 + m][lane];
++                    const uint4 v1 = sV1[buf][sub * 4 + m][lane];
++                    acc[0] = __builtin_amdgcn_fdot2(pv, __builtin_bit_cast(v2hf_dt, v0.x), acc[0], false);
++                    acc[1] = __builtin_amdgcn_fdot2(pv, __builtin_bit_cast(v2hf_dt, v0.y), acc[1], false);
++                    acc[2] = __builtin_amdgcn_fdot2(pv, __builtin_bit_cast(v2hf_dt, v0.z), acc[2], false);
++                    acc[3] = __builtin_amdgcn_fdot2(pv, __builtin_bit_cast(v2hf_dt, v0.w), acc[3], false);
++                    acc[4] = __builtin_amdgcn_fdot2(pv, __builtin_bit_cast(v2hf_dt, v1.x), acc[4], false);
++                    acc[5] = __builtin_amdgcn_fdot2(pv, __builtin_bit_cast(v2hf_dt, v1.y), acc[5], false);
++                    acc[6] = __builtin_amdgcn_fdot2(pv, __builtin_bit_cast(v2hf_dt, v1.z), acc[6], false);
++                    acc[7] = __builtin_amdgcn_fdot2(pv, __builtin_bit_cast(v2hf_dt, v1.w), acc[7], false);
++                }
++            }
++            if (ti + 1 < ntiles) {
++                store_kv(buf ^ 1, ka, kb, kc, kd, ksa, ksb, ks_v);
++                lds_barrier();
++                if (ti + 2 < ntiles) load_kv(ti + 2, ka, kb, kc, kd, ksa, ksb, ks_v);
++            }
++        }
++    }
++
++    const float lr = l_i;
++    const float inv = lr > 0.0f ? (1.0f / lr) : 0.0f;
++    if constexpr (SPLIT) {
++        const size_t idx = ((size_t)seq * a.q_heads + qhead) * splits + sp;
++        const size_t nrow = (size_t)a.num_seqs * a.q_heads * splits;
++        uint16_t* so = (uint16_t*)a.scratch;
++        float* sm = (float*)(so + nrow * 256);
++        float* sl = sm + nrow;
++        uint16_t* op = so + idx * 256 + lane * 8;
++        *(uint4*)op = make_uint4(
++            DT16<1>::pk(acc[0] * inv, acc[1] * inv),
++            DT16<1>::pk(acc[2] * inv, acc[3] * inv),
++            DT16<1>::pk(acc[4] * inv, acc[5] * inv),
++            DT16<1>::pk(acc[6] * inv, acc[7] * inv));
++        if (lane == 0) { sm[idx] = m_ref; sl[idx] = lr; }
++    } else {
++        float of[8];
++#pragma unroll
++        for (int d = 0; d < 8; ++d) of[d] = lr > 0.0f ? acc[d] * inv : 0.0f;
++        if constexpr (KVB != 0) {
++            if (a.i4r_rot & 2) r2d_i4r::unrot_wave<256>(of, lane);
++        }
++        uint16_t ob[8];
++#pragma unroll
++        for (int d = 0; d < 8; ++d) ob[d] = f32_to_bf16(of[d]);
++        uint16_t* outp = (uint16_t*)a.out + job * 256 + lane * 8;
++        if constexpr (!GQ) {
++            *(uint4*)outp = make_uint4(
++                (uint32_t)ob[0] | ((uint32_t)ob[1] << 16),
++                (uint32_t)ob[2] | ((uint32_t)ob[3] << 16),
++                (uint32_t)ob[4] | ((uint32_t)ob[5] << 16),
++                (uint32_t)ob[6] | ((uint32_t)ob[7] << 16));
++        } else {
++            const uint4 gi = *(const uint4*)(gq.g + job * gq.g_ld + lane * 8);
++            const uint16_t gw[8] = {
++                (uint16_t)(gi.x & 0xFFFFu), (uint16_t)(gi.x >> 16),
++                (uint16_t)(gi.y & 0xFFFFu), (uint16_t)(gi.y >> 16),
++                (uint16_t)(gi.z & 0xFFFFu), (uint16_t)(gi.z >> 16),
++                (uint16_t)(gi.w & 0xFFFFu), (uint16_t)(gi.w >> 16)
++            };
++            uint16_t ow[8];
++            float v[8];
++            float m = 0.0f;
++#pragma unroll
++            for (int j = 0; j < 8; ++j) {
++                ow[j] = r2d_gq_gate(gw[j], ob[j]);
++                v[j] = bf16_to_f32(ow[j]);
++                if constexpr (GQ != 3) m = fmaxf(m, fabsf(v[j]));
++            }
++            *(uint4*)outp = make_uint4(
++                (uint32_t)ow[0] | ((uint32_t)ow[1] << 16),
++                (uint32_t)ow[2] | ((uint32_t)ow[3] << 16),
++                (uint32_t)ow[4] | ((uint32_t)ow[5] << 16),
++                (uint32_t)ow[6] | ((uint32_t)ow[7] << 16));
++            if constexpr (GQ == 3) {
++                r2d_fwht_part<8, 16>(v, lane);
++#pragma unroll
++                for (int j = 0; j < 8; ++j) m = fmaxf(m, fabsf(v[j]));
++            }
++            m = fmaxf(m, r2d_xor_lane<8>(m));
++            m = fmaxf(m, r2d_xor_lane<4>(m));
++            m = fmaxf(m, r2d_xor_lane<2>(m));
++            m = fmaxf(m, r2d_xor_lane<1>(m));
++            const float sc = m > 0.0f ? m * (1.0f / q8_top<GQ >= 2>()) : 1.0f;
++            const float qinv = 1.0f / sc;
++            if ((lane & 15) == 0) gq.s[job * gq.s_ld + (lane >> 4)] = sc;
++            *(uint2*)(gq.q + job * gq.q_ld + lane * 8) = make_uint2(
++                q8_pack4<GQ >= 2>(v[0], v[1], v[2], v[3], qinv),
++                q8_pack4<GQ >= 2>(v[4], v[5], v[6], v[7], qinv));
++        }
++    }
++}
++
++template <int GQ, bool SPLIT, class CH = R2dUnchained, int KVB = 0>
++__global__ __launch_bounds__(256)
++__attribute__((amdgpu_waves_per_eu(4, 8)))
++void r2d_attn_decode_gqa8_q1_fdot2_kernel(const R2dArgs a, int splits, const R2dGateQuant gq) {
++    if (CH::on) r2d_chain_wait();
++    r2d_attn_decode_gqa8_q1_fdot2_body<GQ, SPLIT, KVB>(a, splits, gq);
++    if (CH::on) r2d_chain_done();
++}
++
++template <int KVB = 0>
++static int g8_decode_gqa8_q1_fdot2_launch(const R2dArgs* a, RadStream stream,
++                                          const R2dGateQuant* gq = nullptr) {
++    if (!r2d_gqa8_fdot2_decode_on() || a->cu_q || a->q_len != 1 || a->k_descale ||
++        a->v_descale || a->window != 0 || a->kv_rep > 1 || a->q_ld != 0 || a->spec_parent ||
++        a->head_dim != 256 || a->block_size != 4 || a->kv_heads <= 0 ||
++        a->q_heads / a->kv_heads != 8)
++        return 1;
++    const int splits = r2d_decode_splits(a, R2D_D_TILE);
++    hipStream_t s = (hipStream_t)stream;
++    const R2dGateQuant gq0 = gq ? *gq : R2dGateQuant{};
++    const dim3 grid(splits, a->kv_heads, a->num_seqs);
++    const dim3 blk(256);
++    if (splits == 1) {
++        if (!gq) {
++            if (a->chain) hipLaunchKernelGGL((r2d_attn_decode_gqa8_q1_fdot2_kernel<0, false, r4dchain, KVB>), grid, blk, 0, s, *a, 1, gq0);
++            else          hipLaunchKernelGGL((r2d_attn_decode_gqa8_q1_fdot2_kernel<0, false, R2dUnchained, KVB>), grid, blk, 0, s, *a, 1, gq0);
++        } else if (gq->rot) {
++            if (a->chain) hipLaunchKernelGGL((r2d_attn_decode_gqa8_q1_fdot2_kernel<3, false, r4dchain, KVB>), grid, blk, 0, s, *a, 1, gq0);
++            else          hipLaunchKernelGGL((r2d_attn_decode_gqa8_q1_fdot2_kernel<3, false, R2dUnchained, KVB>), grid, blk, 0, s, *a, 1, gq0);
++        } else if (gq->i8) {
++            if (a->chain) hipLaunchKernelGGL((r2d_attn_decode_gqa8_q1_fdot2_kernel<2, false, r4dchain, KVB>), grid, blk, 0, s, *a, 1, gq0);
++            else          hipLaunchKernelGGL((r2d_attn_decode_gqa8_q1_fdot2_kernel<2, false, R2dUnchained, KVB>), grid, blk, 0, s, *a, 1, gq0);
++        } else {
++            if (a->chain) hipLaunchKernelGGL((r2d_attn_decode_gqa8_q1_fdot2_kernel<1, false, r4dchain, KVB>), grid, blk, 0, s, *a, 1, gq0);
++            else          hipLaunchKernelGGL((r2d_attn_decode_gqa8_q1_fdot2_kernel<1, false, R2dUnchained, KVB>), grid, blk, 0, s, *a, 1, gq0);
++        }
++        CHK8();
++        return 0;
++    }
++    if (a->chain) hipLaunchKernelGGL((r2d_attn_decode_gqa8_q1_fdot2_kernel<0, true, r4dchain, KVB>), grid, blk, 0, s, *a, splits, gq0);
++    else          hipLaunchKernelGGL((r2d_attn_decode_gqa8_q1_fdot2_kernel<0, true, R2dUnchained, KVB>), grid, blk, 0, s, *a, splits, gq0);
++    CHK8();
++    constexpr int ROT = (KVB != 0) ? 1 : 0;
++    return decode_merge_launch<256, 1, 0, ROT>(a, splits, s, gq);
++}
++#endif
++
+ template <int KVB = 0>
+ static inline int g8_maybe_decode_i8_fdot2_launch(const R2dArgs* a, RadStream s,
+                                                   const R2dGateQuant* gq = nullptr) {
+ #if R2D_ATTN_GQ && R2D_ATTN_H256 && (G8_GQA == 6 || G8_GQA == 4) && G8_BLOCK_SIZE == 4
+     return g8_decode_i8_fdot2_launch<KVB>(a, s, gq);
++#elif R2D_ATTN_GQ && R2D_ATTN_H256 && G8_GQA == 8 && G8_BLOCK_SIZE == 4
++    return g8_decode_gqa8_q1_fdot2_launch<KVB>(a, s, gq);
+ #else
+     (void)a; (void)s; (void)gq;
+     return 1;
+diff --git a/libgfx1030/r2d_qsa_score_bf16.hip b/libgfx1030/r2d_qsa_score_bf16.hip
+index e3867fa..d38826f 100644
+--- a/libgfx1030/r2d_qsa_score_bf16.hip
++++ b/libgfx1030/r2d_qsa_score_bf16.hip
+@@ -632,7 +632,12 @@ static int r2d_qsa_score_bf16_emit(long q, long bk, long bt, long cu, long nc, l
+      * query rows fit in registers); the scalar form serves the rest. */
+     const bool mx_fits = n == kMxKS * 16 && heads <= 4;
+     if (g_qsa_form == 2 && !mx_fits) return R2D_NO(RAD_E_SHAPE);
+-    const bool mx = g_qsa_form == 2 ? mx_fits : (g_qsa_form == 1 ? false : (mx_fits && M >= 16));
++    static const bool qsa_mx_dec_on = []() {
++        const char* s = std::getenv("RADIANCE_R2D_QSA_SCORE_MX");
++        return s && s[0] && !(s[0] == '0' && !s[1]);
++    }();
++    const bool mx_auto = mx_fits && (M >= 16 || (qsa_mx_dec_on && ((M >= 5 && nb >= 8192) || (M >= 3 && nb >= 16384))));
++    const bool mx = g_qsa_form == 2 ? mx_fits : (g_qsa_form == 1 ? false : mx_auto);
+     if (mx) {
+         const int vec = (out_ld % 4 == 0) && ((out & 15) == 0);
+         if (M >= 16 && (q_ld & 7) == 0 && (bk_ld & 7) == 0 &&
+diff --git a/libgfx1030/r2d_qsa_select_bf16.hip b/libgfx1030/r2d_qsa_select_bf16.hip
+index 00de93d..b373a07 100644
+--- a/libgfx1030/r2d_qsa_select_bf16.hip
++++ b/libgfx1030/r2d_qsa_select_bf16.hip
+@@ -941,9 +941,17 @@ __device__ __forceinline__ ParTake par_take(ParEmit& e, uint32_t k, int lane, in
+     return r;
+ }
+ 
++static inline bool r2d_qsa_select_chain_on() {
++    static const bool on = []() {
++        const char* s = std::getenv("RADIANCE_R2D_QSA_SELECT_CHAIN");
++        return s && s[0] && !(s[0] == '0' && !s[1]);
++    }();
++    return on;
++}
++
+ /* ---- pass one: every chunk's own top-k, as (key, block index) in block order. */
+ template <bool Signed>
+-__global__ __launch_bounds__(kLocalThreads) void qsa_local_kernel(
++__device__ __forceinline__ void qsa_local_body(
+     const float* __restrict__ score, const int32_t* __restrict__ bt,
+     const int32_t* __restrict__ nc, const int32_t* __restrict__ pos,
+     const int32_t* __restrict__ cu,
+@@ -1010,9 +1018,21 @@ __global__ __launch_bounds__(kLocalThreads) void qsa_local_kernel(
+         (int32_t)(sh_ord < (uint32_t)topk ? sh_ord : (uint32_t)topk) | (over ? kParOver : 0);
+ }
+ 
++template <bool Signed, class CH = R2dUnchained>
++__global__ __launch_bounds__(kLocalThreads) void qsa_local_kernel(
++    const float* __restrict__ score, const int32_t* __restrict__ bt,
++    const int32_t* __restrict__ nc, const int32_t* __restrict__ pos,
++    const int32_t* __restrict__ cu,
++    uint32_t* __restrict__ ck, int32_t* __restrict__ ci, int32_t* __restrict__ cc,
++    int nb, int topk, int ratio, int nseq, int s_ld, int t_ld, int chunk) {
++    if (CH::on) r2d_chain_wait();
++    qsa_local_body<Signed>(score, bt, nc, pos, cu, ck, ci, cc, nb, topk, ratio, nseq, s_ld, t_ld, chunk);
++    if (CH::on) r2d_chain_done();
++}
++
+ /* ---- pass two: merge the chunk lists and emit the page-id table. */
+ template <bool Signed>
+-__global__ __launch_bounds__(kMergeThreads) void qsa_merge_kernel(
++__device__ __forceinline__ void qsa_merge_body(
+     const uint32_t* __restrict__ ck, const int32_t* __restrict__ ci,
+     const int32_t* __restrict__ cc, const int32_t* __restrict__ bt,
+     const int32_t* __restrict__ nc, const int32_t* __restrict__ pos,
+@@ -1111,6 +1131,19 @@ __global__ __launch_bounds__(kMergeThreads) void qsa_merge_kernel(
+         seqused[m] = su;
+     }
+ }
++
++template <bool Signed, class CH = R2dUnchained>
++__global__ __launch_bounds__(kMergeThreads) void qsa_merge_kernel(
++    const uint32_t* __restrict__ ck, const int32_t* __restrict__ ci,
++    const int32_t* __restrict__ cc, const int32_t* __restrict__ bt,
++    const int32_t* __restrict__ nc, const int32_t* __restrict__ pos,
++    const int32_t* __restrict__ cu,
++    int32_t* __restrict__ sel, int32_t* __restrict__ nsel, int32_t* __restrict__ seqused,
++    int nb, int topk, int ratio, int nseq, int t_ld, int o_ld, int nchunk) {
++    if (CH::on) r2d_chain_wait();
++    qsa_merge_body<Signed>(ck, ci, cc, bt, nc, pos, cu, sel, nsel, seqused, nb, topk, ratio, nseq, t_ld, o_ld, nchunk);
++    if (CH::on) r2d_chain_done();
++}
+ }  // namespace
+ 
+ /* Split-path scratch, sized from topk alone so declare (parameters only) and issue agree: two
+@@ -1152,14 +1185,18 @@ static int r2d_qsa_select_bf16_emit(long score, long bt, long nc, long pos, long
+         uint32_t* ck = (uint32_t*)scratch;
+         int32_t*  ci = (int32_t*)(ck + (size_t)kParM * kParWMax * topk);
+         int32_t*  cc = ci + (size_t)kParM * kParWMax * topk;
+-        const int rc = R2D_EMIT(stream, qsa_local_kernel<Signed>,
++        const bool ch = r2d_chain_flag() && r2d_qsa_select_chain_on();
++        const int rc = R2D_EMIT(stream,
++                                (ch ? qsa_local_kernel<Signed, r4dchain> : qsa_local_kernel<Signed, R2dUnchained>),
+                                 dim3((unsigned)nchunk, (unsigned)M), dim3(kLocalThreads),
+                                 (size_t)chunk * sizeof(uint32_t),
+                                 (const float*)score, (const int32_t*)bt, (const int32_t*)nc,
+                                 (const int32_t*)pos, (const int32_t*)cu, ck, ci, cc, nb, topk,
+                                 ratio, nseq, s_ld, t_ld, chunk);
+         if (rc != RAD_OK) return rc;
+-        return R2D_EMIT(stream, qsa_merge_kernel<Signed>, dim3((unsigned)M), dim3(kMergeThreads),
++        return R2D_EMIT(stream,
++                        (ch ? qsa_merge_kernel<Signed, r4dchain> : qsa_merge_kernel<Signed, R2dUnchained>),
++                        dim3((unsigned)M), dim3(kMergeThreads),
+                         (size_t)nchunk * topk * sizeof(uint32_t), (const uint32_t*)ck,
+                         (const int32_t*)ci, (const int32_t*)cc, (const int32_t*)bt,
+                         (const int32_t*)nc, (const int32_t*)pos, (const int32_t*)cu,
+diff --git a/libgfx1030/r2d_rows.cpp b/libgfx1030/r2d_rows.cpp
+index f25e661..30b8c4e 100644
+--- a/libgfx1030/r2d_rows.cpp
++++ b/libgfx1030/r2d_rows.cpp
+@@ -7852,6 +7852,16 @@ extern "C" int rad_kernel_chain(int i) {
+     };
+     for (const char* p : kChainedHostTwins)
+         if (std::strcmp(k->name, p) == 0) return 2;
++    /* Opt-in chained GQA8 bs4 GHQ decode (RADIANCE_R2D_GQA8_FDOT2_DECODE=1). */
++    static const bool gqa8_fdot2_ch = [] {
++        const char* s = std::getenv("RADIANCE_R2D_GQA8_FDOT2_DECODE");
++        return s && s[0] && !(s[0] == '0' && !s[1]);
++    }();
++    if (gqa8_fdot2_ch &&
++        (std::strcmp(k->name, "attn_decode_ghq_h256_gqa8_bs4_i6r") == 0 ||
++         std::strcmp(k->name, "attn_decode_ghq_h256_gqa8_bs4_i4r") == 0 ||
++         std::strcmp(k->name, "attn_decode_ghq_h256_gqa8_bs4_i8")  == 0))
++        return 2;
+     /* DeepSeek V4.1's decode pass, behind its opt-in (RADIANCE_DS41_CHAIN=1, deepseek41.cpp). */
+     static const bool ds41 = [] {
+         const char* s = std::getenv("RADIANCE_DS41_CHAIN");

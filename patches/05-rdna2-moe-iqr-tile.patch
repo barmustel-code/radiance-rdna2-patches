@@ -1,0 +1,22 @@
+diff --git a/libgfx1030/r2d_moe_iqr.hip b/libgfx1030/r2d_moe_iqr.hip
+index a06b047..d8d9279 100644
+--- a/libgfx1030/r2d_moe_iqr.hip
++++ b/libgfx1030/r2d_moe_iqr.hip
+@@ -1863,7 +1863,16 @@ int launch_form(const Launch& g, RadStream stream) {
+         }
+         return launch_prefill_form<F, false>(g, stream);
+     } else if (g.map)                       R2D_MOEIQR_GO(1u, 4u, true, kMapTiles, 1u);
+-    else if (g.dot_only && g.nkb >= 8u && (g.N % 32u) == 0u) R2D_MOEIQR_GO6D(2u, 2u, false, 1u, 1u);
++    else if (g.dot_only && g.nkb >= 8u && (g.N % 32u) == 0u) {
++        static const bool use_tile = []() {
++            const char* s = std::getenv("RADIANCE_R2D_MOE_IQR_TILE");
++            return s && s[0] != '\0' && s[0] != '0';
++        }();
++        if (use_tile && F::B == 4 && F::L == 16 && (g.N % 64u) == 0u)
++            R2D_MOEIQR_GO(1u, 4u, false, 1u, 1u);
++        else
++            R2D_MOEIQR_GO6D(2u, 2u, false, 1u, 1u);
++    }
+     else if (g.dot_only && wide_k)          R2D_MOEIQR_GOD(4u, 1u, false, 1u, 1u);
+     else if (g.dot_only && !two && g.low_t) R2D_MOEIQR_GOD(1u, 4u, false, 1u, 1u);
+     else if (g.dot_only && !two)            R2D_MOEIQR_GO6D(1u, 4u, false, 1u, 1u);
